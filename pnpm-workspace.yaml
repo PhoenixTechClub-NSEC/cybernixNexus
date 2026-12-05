@@ -7,3 +7,9 @@ allowBuilds:
   esbuild: true
   prisma: true
   unrs-resolver: true
+
+overrides:
+  jose@4: 6.2.5
+  dom-serializer@2: 3.1.2
+  set-value@0: 2.0.1
+  mysql2@3: 3.26.0
