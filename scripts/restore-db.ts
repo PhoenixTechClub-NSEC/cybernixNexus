@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../src/lib/prisma';
 
 /**
  * Cybernix Nexus - Database Restore / Feeder Script
@@ -131,8 +131,6 @@ async function main() {
     console.error(`❌ Backup directory not found at: ${backupDir}`);
     process.exit(1);
   }
-
-  const prisma = new PrismaClient();
 
   try {
     await prisma.$connect();
