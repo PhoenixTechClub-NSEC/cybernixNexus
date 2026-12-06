@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../src/lib/prisma';
 
 /**
  * Cybernix Nexus - PostgreSQL / Prisma Database Backup Utility
@@ -133,7 +133,6 @@ function runPgDump(): boolean {
 // Fallback: Export data using Prisma Client
 async function runPrismaDataExport(): Promise<boolean> {
   console.log('\n📦 Attempting Prisma Client JSON table export fallback...');
-  const prisma = new PrismaClient();
 
   try {
     const [
