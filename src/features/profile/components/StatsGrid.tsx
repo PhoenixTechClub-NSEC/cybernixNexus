@@ -1,13 +1,37 @@
-import React from 'react';
+'use client';
+
+import React, { useState } from 'react';
 import { UserProfile } from '@/types';
-import { BarChart3, Globe, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { BarChart3, Globe, CheckCircle2, ShieldCheck, RefreshCw } from 'lucide-react';
+import { useUser } from '@/components/providers/UserProvider';
 
 interface StatsGridProps {
   user: UserProfile;
 }
 
 export function StatsGrid({ user }: StatsGridProps) {
+  const { refreshUser } = useUser();
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const { easy, medium, hard, total } = user.solvedByDifficulty;
+
+  const handleSyncProfile = async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    setSyncError(null);
+    try {
+      const res = await fetch('/api/student/sync', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to sync profile');
+      }
+      await refreshUser();
+    } catch (err: unknown) {
+      setSyncError(err instanceof Error ? err.message : 'Sync failed');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const getPlatformBg = (platform: string) => {
     switch (platform) {
@@ -115,11 +139,27 @@ export function StatsGrid({ user }: StatsGridProps) {
                 Connected profiles across Codeforces, LeetCode, CodeChef, and HackerRank.
               </p>
             </div>
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-onyx/70 bg-pine-teal/5 px-2.5 py-1 rounded-full border border-onyx/12">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Synced Active
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-onyx/70 bg-pine-teal/5 px-2.5 py-1 rounded-full border border-onyx/12">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Synced Active
+              </span>
+              <button
+                type="button"
+                onClick={handleSyncProfile}
+                disabled={isSyncing}
+                title="Sync your platform data"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-tomato-jam hover:bg-tomato-jam/90 disabled:opacity-60 disabled:cursor-not-allowed px-3 py-1 rounded-full shadow-xs transition-all cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? 'Syncing...' : 'Sync Profile'}</span>
+              </button>
+            </div>
           </div>
+
+          {syncError && (
+            <p className="text-xs font-semibold text-tomato-jam mb-3">{syncError}</p>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {user.platforms.map((platform) => (
