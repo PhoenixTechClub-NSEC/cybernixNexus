@@ -30,6 +30,9 @@ export default function EditorialDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [likes, setLikes] = useState(0);
   const [isLiked, setIsLiked] = useState(false);
+  const [isSavingLike, setIsSavingLike] = useState(false);
+  const [likeError, setLikeError] = useState('');
+  const [commentError, setCommentError] = useState('');
   const [comments, setComments] = useState<EditorialComment[]>([]);
   const [newCommentText, setNewCommentText] = useState('');
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
@@ -71,54 +74,48 @@ export default function EditorialDetailPage() {
   }, [editorialId]);
 
   const handleLike = async () => {
-    if (!editorial) return;
-    
-    const newIsLiked = !isLiked;
-    setIsLiked(newIsLiked);
-    setLikes((prev) => (newIsLiked ? prev + 1 : Math.max(0, prev - 1)));
-    setToastMessage(newIsLiked ? '❤️ Added to your likes' : '💔 Removed from likes');
-    setTimeout(() => setToastMessage(null), 2000);
+    if (!editorial || isSavingLike) return;
+
+    const previousLike = isLiked;
+    const previousCount = likes;
+    setIsSavingLike(true);
+    setLikeError('');
+    setIsLiked(!previousLike);
+    setLikes(Math.max(0, previousCount + (previousLike ? -1 : 1)));
 
     try {
-      const res = await fetch(`/api/editorials/${editorial.id}/like`, {
-        method: 'POST',
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          setIsLiked(data.isLiked);
-          setLikes(data.likesCount);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to toggle like:', err);
-      setIsLiked(!newIsLiked);
-      setLikes((prev) => (newIsLiked ? Math.max(0, prev - 1) : prev + 1));
-      setToastMessage(null);
+      const res = await fetch(`/api/editorials/${editorial.id}/like`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error('Unable to save your like.');
+      setIsLiked(data.isLiked);
+      setLikes(data.likesCount);
+    } catch {
+      setIsLiked(previousLike);
+      setLikes(previousCount);
+      setLikeError('Unable to save your like. Please try again.');
+    } finally {
+      setIsSavingLike(false);
     }
   };
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCommentText.trim() || !editorial) return;
+    if (!newCommentText.trim() || !editorial || isSubmittingComment) return;
 
     setIsSubmittingComment(true);
+    setCommentError('');
     try {
       const res = await fetch(`/api/editorials/${editorial.id}/comment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: newCommentText.trim() }),
       });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.comment) {
-          setComments([data.comment, ...comments]);
-          setNewCommentText('');
-        }
-      }
-    } catch (err) {
-      console.error('Failed to post comment:', err);
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.comment) throw new Error('Unable to post your comment.');
+      setComments((previous) => [data.comment, ...previous]);
+      setNewCommentText('');
+    } catch {
+      setCommentError('Unable to post your comment. Please try again.');
     } finally {
       setIsSubmittingComment(false);
     }
@@ -329,7 +326,10 @@ export default function EditorialDetailPage() {
               <div className="rounded-3xl bg-white border border-pine-teal/25 p-6 shadow-xs">
                 <p className="text-xs font-bold uppercase tracking-wider text-onyx/70 mb-3">Did this help?</p>
                 <button
+                  type="button"
                   onClick={handleLike}
+                  disabled={isSavingLike}
+                  aria-pressed={isLiked}
                   className={`w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-bold transition-all cursor-pointer ${
                     isLiked
                       ? 'bg-golden-sand/20 text-tomato-jam border border-onyx/12'
@@ -339,6 +339,7 @@ export default function EditorialDetailPage() {
                   <ThumbsUp className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
                   <span>{likes} {likes === 1 ? 'Like' : 'Likes'}</span>
                 </button>
+                {likeError && <p role="alert" className="mt-2 text-xs text-rose-700">{likeError}</p>}
               </div>
 
               {/* Comments Count Card */}
@@ -363,13 +364,16 @@ export default function EditorialDetailPage() {
               <form onSubmit={handleAddComment} className="flex gap-3">
                 <input
                   type="text"
+                  aria-label="Comment"
                   placeholder="Ask a doubt or share your approach..."
+                  disabled={isSubmittingComment}
                   value={newCommentText}
                   onChange={(e) => setNewCommentText(e.target.value)}
-                  className="flex-1 px-4 py-3 text-sm rounded-xl border border-onyx/12 bg-golden-sand/8 text-onyx focus:outline-none focus:border-tomato-jam placeholder:text-onyx/40"
+                  className="min-w-0 flex-1 px-4 py-3 text-sm rounded-xl border border-onyx/12 bg-golden-sand/8 text-onyx focus:outline-none focus:border-tomato-jam placeholder:text-onyx/40"
                 />
                 <button
                   type="submit"
+                  aria-label="Post comment"
                   disabled={isSubmittingComment || !newCommentText.trim()}
                   className="px-5 py-3 rounded-xl bg-tomato-jam hover:bg-[#E8890C] text-white font-bold text-sm transition-colors inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -380,6 +384,8 @@ export default function EditorialDetailPage() {
                   )}
                 </button>
               </form>
+
+              {commentError && <p role="alert" className="text-xs text-rose-700">{commentError}</p>}
 
               {/* Comments List */}
               <div className="space-y-3 pt-4 border-t border-onyx/12">

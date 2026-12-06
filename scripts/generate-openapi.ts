@@ -174,9 +174,10 @@ function generateOpenApiSpec() {
     '/api/dashboard': {
       get: {
         summary: 'Fetch Global Leaderboard & Dashboard Overview',
-        description: 'Retrieves top ranked students ordered by total score, current authenticated user profile, tier distributions, and department statistics.',
+        description: 'Returns public standings, department statistics, and the signed-in user’s own profile when available.',
         tags: ['Dashboard & Rankings'],
         parameters: [
+          { name: 'view', in: 'query', schema: { type: 'string', enum: ['summary'] }, description: 'Return department and college statistics only' },
           {
             name: 'limit',
             in: 'query',
@@ -294,6 +295,8 @@ function generateOpenApiSpec() {
           },
         ],
         responses: {
+          '401': { description: 'Sign in to view student activity' },
+          '404': { description: 'Student not found' },
           '200': {
             description: 'Activity heatmap matrix and streak metrics',
             content: {
@@ -304,12 +307,13 @@ function generateOpenApiSpec() {
                     success: { type: 'boolean', example: true },
                     currentStreak: { type: 'integer', example: 14 },
                     maxStreak: { type: 'integer', example: 30 },
-                    totalAnnualSolves: { type: 'integer', example: 420 },
+                    periodSolves: { type: 'integer', example: 420 },
+                    totalSolved: { type: 'integer', example: 600 },
                     gridData: {
                       type: 'array',
                       items: {
                         type: 'array',
-                        items: { type: 'integer', minimum: 0, maximum: 4 },
+                        items: { type: 'integer', minimum: 0 },
                       },
                     },
                   },
@@ -373,12 +377,13 @@ function generateOpenApiSpec() {
     '/api/editorials': {
       get: {
         summary: 'List Peer Problem Tutorials & Solutions',
-        description: 'Fetches community tutorials filtered by platform, difficulty, tags, or search query with author profiles and upvote counts.',
+        description: 'Returns a page of editorial previews with author profiles and engagement counts.',
         tags: ['Peer Editorials'],
         parameters: [
           { name: 'platform', in: 'query', schema: { type: 'string' }, description: 'Filter by platform (Codeforces, LeetCode, etc.)' },
           { name: 'difficulty', in: 'query', schema: { type: 'string' }, description: 'Filter by difficulty (Easy, Medium, Hard)' },
-          { name: 'q', in: 'query', schema: { type: 'string' }, description: 'Search term for title or tags' },
+          { name: 'search', in: 'query', schema: { type: 'string' }, description: 'Search titles, summaries, authors, or tags' },
+          { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 }, description: 'Page number, with 12 editorials per page' },
         ],
         responses: {
           '200': {
@@ -389,9 +394,11 @@ function generateOpenApiSpec() {
                   type: 'object',
                   properties: {
                     success: { type: 'boolean', example: true },
+                    page: { type: 'integer', example: 1 },
+                    hasMore: { type: 'boolean', example: true },
                     editorials: {
                       type: 'array',
-                      items: { $ref: '#/components/schemas/Editorial' },
+                      items: { $ref: '#/components/schemas/EditorialPreview' },
                     },
                   },
                 },
@@ -711,6 +718,20 @@ function generateOpenApiSpec() {
             stats: { $ref: '#/components/schemas/StudentStats' },
           },
         },
+        LeaderboardStudent: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            name: { type: 'string' },
+            username: { type: 'string', nullable: true },
+            department: { type: 'string' },
+            graduationYear: { type: 'integer' },
+            rank: { type: 'integer' },
+            currentStreak: { type: 'integer' },
+            maxStreak: { type: 'integer' },
+            stats: { $ref: '#/components/schemas/StudentStats' },
+          },
+        },
         DashboardResponse: {
           type: 'object',
           properties: {
@@ -718,7 +739,7 @@ function generateOpenApiSpec() {
             currentUser: { $ref: '#/components/schemas/StudentDetail', nullable: true },
             students: {
               type: 'array',
-              items: { $ref: '#/components/schemas/StudentDetail' },
+              items: { $ref: '#/components/schemas/LeaderboardStudent' },
             },
             summary: {
               type: 'object',
@@ -751,17 +772,19 @@ function generateOpenApiSpec() {
           type: 'object',
           properties: {
             label: { type: 'string', example: 'This Week' },
-            change: { type: 'string', example: '+24%' },
+            change: { type: 'string', nullable: true, example: '+24%' },
             leetcode: { type: 'array', items: { type: 'integer' } },
             codeforces: { type: 'array', items: { type: 'integer' } },
             maxVal: { type: 'integer', example: 45 },
           },
         },
-        Editorial: {
+        EditorialPreview: {
           type: 'object',
           properties: {
             id: { type: 'string' },
             title: { type: 'string' },
+            authorId: { type: 'string' },
+            authorAvatar: { type: 'string' },
             problemUrl: { type: 'string', format: 'uri' },
             platform: { type: 'string' },
             difficulty: { type: 'string', enum: ['Easy', 'Medium', 'Hard'] },
@@ -771,14 +794,24 @@ function generateOpenApiSpec() {
             authorTier: { type: 'string' },
             tags: { type: 'array', items: { type: 'string' } },
             summary: { type: 'string' },
-            content: { type: 'string' },
-            codeSnippet: { type: 'string', nullable: true },
-            codeLanguage: { type: 'string', nullable: true },
             likesCount: { type: 'integer' },
             commentsCount: { type: 'integer' },
-            isLikedByMe: { type: 'boolean' },
             publishedAt: { type: 'string' },
           },
+        },
+        Editorial: {
+          allOf: [
+            { $ref: '#/components/schemas/EditorialPreview' },
+            {
+              type: 'object',
+              properties: {
+                content: { type: 'string' },
+                codeSnippet: { type: 'string', nullable: true },
+                codeLanguage: { type: 'string', nullable: true },
+                isLikedByMe: { type: 'boolean' },
+              },
+            },
+          ],
         },
         CreateEditorialRequest: {
           type: 'object',

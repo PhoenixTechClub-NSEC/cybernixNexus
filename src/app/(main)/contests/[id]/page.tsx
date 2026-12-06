@@ -90,11 +90,13 @@ function useCountdown(targetDateStr?: string | null) {
   useEffect(() => {
     if (!targetDateStr) return;
     const target = new Date(targetDateStr).getTime();
+    if (!Number.isFinite(target)) return;
+    let timer: ReturnType<typeof setTimeout>;
 
     const calculate = () => {
       const now = Date.now();
       const diff = Math.max(0, target - now);
-      const totalSeconds = Math.floor(diff / 1000);
+      const totalSeconds = Math.ceil(diff / 1000);
 
       const days = Math.floor(totalSeconds / (3600 * 24));
       const hours = Math.floor((totalSeconds % (3600 * 24)) / 3600);
@@ -109,11 +111,11 @@ function useCountdown(targetDateStr?: string | null) {
         isCompleted: totalSeconds <= 0,
         totalSeconds,
       });
+      if (diff > 0) timer = setTimeout(calculate, diff % 1000 || 1000);
     };
 
     calculate();
-    const interval = setInterval(calculate, 1000);
-    return () => clearInterval(interval);
+    return () => clearTimeout(timer);
   }, [targetDateStr]);
 
   return timeLeft;
@@ -145,7 +147,7 @@ export default function ContestDetailPage({
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
   const [studentIdNumber, setStudentIdNumber] = useState('');
-  const [academicYear, setAcademicYear] = useState('1st Year');
+  const [academicYear, setAcademicYear] = useState('');
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [hackerrank, setHackerrank] = useState('');
@@ -864,7 +866,7 @@ export default function ContestDetailPage({
       {/* Registration Modal Dialog */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-lg w-full p-4 sm:p-6 md:p-8 shadow-2xl border border-onyx/10 space-y-4 sm:space-y-6 my-auto max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-lg w-full p-4 sm:p-6 md:p-8 shadow-2xl border border-onyx/10 space-y-4 sm:space-y-6 my-auto max-h-[92dvh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between">
               <div className="min-w-0 pr-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-tomato-jam">
@@ -947,6 +949,7 @@ export default function ContestDetailPage({
                     onChange={(e) => setAcademicYear(e.target.value)}
                     className="w-full px-4 py-2.5 rounded-xl bg-white border border-onyx/15 focus:border-tomato-jam text-xs sm:text-sm font-bold text-onyx outline-hidden"
                   >
+                    <option value="" disabled>Select your year</option>
                     <option value="1st Year">1st Year</option>
                     <option value="2nd Year">2nd Year</option>
                     <option value="3rd Year">3rd Year</option>

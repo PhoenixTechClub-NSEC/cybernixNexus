@@ -3,9 +3,8 @@
 
 import React, { useState, useRef } from 'react';
 import Link from 'next/link';
-import {
-  WEEKLY_VELOCITY_DATA,
-} from '@/lib/constants';
+import { getContests, upcomingContests } from '@/lib/api';
+import type { Contest } from '@/types';
 import { useUser } from '@/components/providers/UserProvider';
 import {
   Share2,
@@ -59,6 +58,15 @@ gsap.registerPlugin(useGSAP);
  *    - Description: Updates the completion boolean state of a weekly goal in the database.
  * ============================================================================ */
 
+interface CodeforcesRatingChange {
+  contestId: number;
+  contestName: string;
+  ratingUpdateTimeSeconds: number;
+  newRating: number;
+  oldRating: number;
+  rank: number;
+}
+
 interface ContestDataPoint {
   id: string;
   contestName: string;
@@ -67,13 +75,6 @@ interface ContestDataPoint {
   delta: number;
   rank: number;
 }
-
-const UPCOMING_EVENTS = [
-  { id: 1, title: 'Codeforces Round #962', subtitle: 'Tomorrow, 8:00 PM', type: 'Contest', badge: 'Upcoming', action: 'View', link: '/contests' },
-  { id: 2, title: 'Dynamic Programming Sprint', subtitle: 'Ongoing • NSEC Phoenix Club', type: 'Practice', badge: '83%', action: 'Continue', link: '/editorials' },
-  { id: 3, title: 'LeetCode Weekly 400', subtitle: 'Sunday, 8:00 AM', type: 'Contest', badge: 'Registered', action: 'View', link: '/contests' },
-  { id: 4, title: 'CodeChef Starters 120', subtitle: 'Next Wed, 8:00 PM', type: 'Contest', badge: 'Upcoming', action: 'View', link: '/contests' },
-];
 
 const getLevelForTier = (tier: string) => {
   switch (tier) {
@@ -262,9 +263,10 @@ export default function DashboardPage() {
   }, [dynamicGoals]);
 
   const [currentEventIdx, setCurrentEventIdx] = useState(0);
+  const [events, setEvents] = useState<Contest[]>();
+  const [eventsError, setEventsError] = useState(false);
+  const currentEvent = events?.[currentEventIdx];
   const [activeMenu, setActiveMenu] = useState<number | null>(null);
-  const [selectedTimeframe, setSelectedTimeframe] = useState<'thisWeek' | 'lastWeek' | 'twoWeeksAgo'>('thisWeek');
-  const [hoveredDayIdx, setHoveredDayIdx] = useState<number>(5);
   const [selectedMetricIdx, setSelectedMetricIdx] = useState<number>(0);
   const [sortBy, setSortBy] = useState<'rating' | 'solved' | 'weight'>('rating');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -283,76 +285,46 @@ export default function DashboardPage() {
     );
   };
 
-  const [velocityData, setVelocityData] = useState(WEEKLY_VELOCITY_DATA);
-
   React.useEffect(() => {
-    const controller = new AbortController();
-    fetch('/api/dashboard/velocity', { signal: controller.signal })
-      .then((res) => res.json())
-      .then((json) => {
-        if (json.success && json.velocity) {
-          setVelocityData(json.velocity);
-        }
-      })
-      .catch((err) => {
-        if (err?.name !== 'AbortError') {
-          console.error('Velocity fetch error:', err);
-        }
-      });
-    return () => controller.abort();
+    let active = true;
+    getContests()
+      .then((feed) => { if (active) setEvents(upcomingContests(feed).slice(0, 5)); })
+      .catch(() => { if (active) setEventsError(true); });
+    return () => { active = false; };
   }, []);
 
-  // Fetch real contest rating history from Codeforces if user has handle
+  const codeforcesHandle = CURRENT_USER.platforms.find((platform) => platform.platform === 'Codeforces')?.handle;
   React.useEffect(() => {
-    const cfPlat = CURRENT_USER.platforms?.find((p: any) => p.platform === 'Codeforces');
-    if (cfPlat?.handle) {
-      fetch(`https://codeforces.com/api/user.rating?handle=${encodeURIComponent(cfPlat.handle)}`)
-        .then((r) => r.json())
-        .then((json) => {
-          if (json.status === 'OK' && Array.isArray(json.result) && json.result.length > 0) {
-            const mapped: ContestDataPoint[] = json.result.slice(-7).map((c: any) => ({
-              id: `cf-${c.contestId}`,
-              contestName: c.contestName,
-              date: new Date(c.ratingUpdateTimeSeconds * 1000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-              rating: c.newRating,
-              delta: c.newRating - c.oldRating,
-              rank: c.rank,
-            }));
-            setLiveCfHistory(mapped);
-          }
-        })
-        .catch(() => {});
-    }
-  }, [CURRENT_USER.platforms]);
+    setLiveCfHistory([]);
+    if (!codeforcesHandle) return;
 
-  const currentWeekData = (velocityData as any)[selectedTimeframe] || WEEKLY_VELOCITY_DATA[selectedTimeframe];
-
-  const getX = (idx: number) => 10 + idx * 35;
-  const getY = (val: number, maxVal: number) => 85 - (val / maxVal) * 70;
-
-  const buildSvgLinePath = (values: number[], maxVal: number) => {
-    return values
-      .map((val, idx) => `${idx === 0 ? 'M' : 'L'} ${getX(idx)} ${getY(val, maxVal)}`)
-      .join(' ');
-  };
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+    fetch(`https://codeforces.com/api/user.rating?handle=${encodeURIComponent(codeforcesHandle)}`, { signal })
+      .then((res) => res.json())
+      .then((response) => {
+        if (signal.aborted || response.status !== 'OK' || !Array.isArray(response.result)) return;
+        setLiveCfHistory((response.result as CodeforcesRatingChange[]).slice(-7).map((contest) => ({
+          id: `cf-${contest.contestId}`,
+          contestName: contest.contestName,
+          date: new Date(contest.ratingUpdateTimeSeconds * 1000).toLocaleDateString('en-GB', {
+            day: '2-digit', month: 'short', year: 'numeric',
+          }),
+          rating: contest.newRating,
+          delta: contest.newRating - contest.oldRating,
+          rank: contest.rank,
+        })));
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [codeforcesHandle]);
 
   const activePlatItem = CURRENT_USER.platforms?.find(
     (p: any) => p.platform === graphPlatform || p.name === graphPlatform
   );
   const currentPlatRating = activePlatItem?.rating || 0;
 
-  const historyPoints: ContestDataPoint[] = graphPlatform === 'Codeforces' && liveCfHistory.length > 0
-    ? liveCfHistory
-    : currentPlatRating > 0
-    ? [
-        { id: 'pt-1', contestName: 'Initial Rating', date: 'Start', rating: Math.max(0, currentPlatRating - 100), delta: 0, rank: 0 },
-        { id: 'pt-2', contestName: 'Season Progress', date: 'Mid-Season', rating: Math.max(0, currentPlatRating - 30), delta: 70, rank: 0 },
-        { id: 'pt-3', contestName: 'Current Synced Rating', date: 'Latest Sync', rating: currentPlatRating, delta: 30, rank: 0 },
-      ]
-    : [
-        { id: 'pt-1', contestName: 'No Contest Data', date: 'Start', rating: 0, delta: 0, rank: 0 },
-        { id: 'pt-2', contestName: 'No Contest Data', date: 'Today', rating: 0, delta: 0, rank: 0 },
-      ];
+  const historyPoints = graphPlatform === 'Codeforces' ? liveCfHistory : [];
 
   const minRating = Math.min(...historyPoints.map((p) => p.rating)) - 40;
   const maxRating = Math.max(...historyPoints.map((p) => p.rating)) + 40;
@@ -364,7 +336,7 @@ export default function DashboardPage() {
   const usableHeight = svgHeight - paddingY * 2;
 
   const coords = historyPoints.map((pt, i) => {
-    const x = paddingX + (i / (historyPoints.length - 1)) * usableWidth;
+    const x = historyPoints.length === 1 ? svgWidth / 2 : paddingX + (i / (historyPoints.length - 1)) * usableWidth;
     const y = paddingY + usableHeight - ((pt.rating - minRating) / (maxRating - minRating)) * usableHeight;
     return { x, y, pt, index: i };
   });
@@ -379,10 +351,10 @@ export default function DashboardPage() {
     return `${acc} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${curr.x} ${curr.y}`;
   }, '');
 
-  const areaD = `${lineD} L ${coords[coords.length - 1].x} ${svgHeight} L ${coords[0].x} ${svgHeight} Z`;
+  const areaD = coords.length ? `${lineD} L ${coords[coords.length - 1].x} ${svgHeight} L ${coords[0].x} ${svgHeight} Z` : '';
 
   const activeIndex = hoveredPointIdx !== null ? hoveredPointIdx : coords.length - 1;
-  const activePoint = coords[activeIndex];
+  const activePoint = coords[activeIndex] ?? coords.at(-1);
   const peakRating = Math.max(...historyPoints.map((p) => p.rating));
 
   const getPlatformMeta = (platName: string) => {
@@ -486,61 +458,45 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Bottom Interactive Sprint Bar (matching Spanish B2 pill in Dribbble reference) */}
-          <div className="relative z-10 mt-6 pt-2">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 p-3 sm:p-4 rounded-2xl bg-golden-sand/10 border border-pine-teal/25 shadow-2xs max-w-xl">
-              {/* Left: Icon and Title */}
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-tomato-jam text-white flex items-center justify-center font-extrabold shadow-sm shrink-0">
-                  {UPCOMING_EVENTS[currentEventIdx].type === 'Contest' ? (
-                    <Calendar className="w-5 h-5 fill-current" />
-                  ) : (
-                    <Flame className="w-5 h-5 fill-current animate-pulse" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <h4 className="text-xs sm:text-sm font-extrabold text-onyx truncate">
-                    {UPCOMING_EVENTS[currentEventIdx].title}
-                  </h4>
-                  <p className="text-[11px] text-pine-teal font-medium truncate">
-                    {UPCOMING_EVENTS[currentEventIdx].subtitle}
-                  </p>
-                </div>
+          <div className="relative z-10 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-golden-sand/10 border border-pine-teal/25 p-4 max-w-xl">
+            <div className="flex min-w-0 items-center gap-3">
+              <Calendar className="h-5 w-5 shrink-0 text-tomato-jam" />
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold">
+                  {currentEvent?.title ?? (eventsError ? 'Unable to load contests' : events ? 'No upcoming contests' : 'Loading contests…')}
+                </h2>
+                {currentEvent && (
+                  <p className="text-xs text-onyx/70">{new Date(currentEvent.startTime).toLocaleString()}</p>
+                )}
               </div>
-
-              {/* Right: Progress Ring, Continue Button & Arrows */}
-              <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-3 mt-2 sm:mt-0 w-full sm:w-auto">
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-pine-teal/30 text-xs font-black text-onyx shadow-2xs shrink-0">
-                  <span className={`w-2 h-2 rounded-full ${UPCOMING_EVENTS[currentEventIdx].type === 'Contest' ? 'bg-pine-teal' : 'bg-tomato-jam animate-pulse'}`} />
-                  <span>{UPCOMING_EVENTS[currentEventIdx].badge}</span>
-                </div>
-
-                <Link
-                  href={UPCOMING_EVENTS[currentEventIdx].link}
-                  className="px-4 py-2 rounded-xl bg-onyx hover:bg-[#2A2A2A] text-white font-extrabold text-xs shadow-sm transition-all text-center flex-1 sm:flex-none"
-                >
-                  {UPCOMING_EVENTS[currentEventIdx].action}
-                </Link>
-
-                <div className="hidden sm:flex items-center gap-1">
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                href={currentEvent?.isInternal ? `/contests/${currentEvent.id}` : '/contests'}
+                className="rounded-xl bg-onyx px-4 py-2 text-xs font-bold text-white"
+              >
+                {currentEvent?.isInternal ? 'View details' : 'Contest calendar'}
+              </Link>
+              {events && events.length > 1 && (
+                <>
                   <button
                     type="button"
-                    onClick={() => setCurrentEventIdx((prev) => (prev - 1 + UPCOMING_EVENTS.length) % UPCOMING_EVENTS.length)}
-                    className="w-7 h-7 rounded-full border border-pine-teal/30 bg-white hover:bg-golden-sand/15 flex items-center justify-center text-onyx font-bold transition-colors"
-                    title="Previous"
+                    aria-label="Previous contest"
+                    className="h-9 w-9 rounded-full border border-onyx/15 bg-white"
+                    onClick={() => setCurrentEventIdx((index) => (index - 1 + events.length) % events.length)}
                   >
                     ←
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCurrentEventIdx((prev) => (prev + 1) % UPCOMING_EVENTS.length)}
-                    className="w-7 h-7 rounded-full border border-pine-teal/30 bg-white hover:bg-golden-sand/15 flex items-center justify-center text-onyx font-bold transition-colors"
-                    title="Next"
+                    aria-label="Next contest"
+                    className="h-9 w-9 rounded-full border border-onyx/15 bg-white"
+                    onClick={() => setCurrentEventIdx((index) => (index + 1) % events.length)}
                   >
                     →
                   </button>
-                </div>
-              </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -779,7 +735,8 @@ export default function DashboardPage() {
                   <span>Rating Timeline & Contest Performance</span>
                 </h3>
                 <p className="text-xs text-pine-teal mt-0.5">
-                  <strong className="text-onyx">{graphPlatform} Rating:</strong> {activePoint.pt.rating} (Peak: {peakRating}) | {activePoint.pt.contestName}
+                  <strong className="text-onyx">{graphPlatform} Rating:</strong>{' '}
+                  {activePoint ? `${activePoint.pt.rating} (Peak: ${peakRating}) · ${activePoint.pt.contestName}` : currentPlatRating || 'Unrated'}
                 </p>
               </div>
 
@@ -804,8 +761,8 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Dynamic Interactive SVG Ember Area Graph - Taller Height */}
-            <div 
+            {activePoint ? (
+            <div
               className="relative h-44 sm:h-60 w-full pt-2 group/graph"
               onMouseLeave={() => setHoveredPointIdx(null)}
             >
@@ -919,6 +876,11 @@ export default function DashboardPage() {
                 </div>
               </div>
             </div>
+            ) : (
+              <p className="rounded-xl bg-golden-sand/10 p-4 text-xs text-onyx/70">
+                No contest rating history is available for this platform.
+              </p>
+            )}
           </div>
 
 

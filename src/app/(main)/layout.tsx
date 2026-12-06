@@ -1,146 +1,182 @@
-/* eslint-disable @next/next/no-img-element */
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Bell } from 'lucide-react';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
-import { Search, Bell, Plus, Loader2 } from 'lucide-react';
+import CapybaraLoader from '@/components/ui/CapybaraLoader';
 import { useUser } from '@/components/providers/UserProvider';
+import { getContests, upcomingContests } from '@/lib/api';
+import { authPageUrl } from '@/lib/auth-navigation';
+import type { Contest } from '@/types';
 
-export default function MainLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function MainLayout({ children }: { children: React.ReactNode }) {
   const { status } = useSession();
   const router = useRouter();
-  const { user: CURRENT_USER } = useUser();
+  const { user, profileStatus, refreshUser } = useUser();
+  const [isRetryingProfile, setIsRetryingProfile] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [contests, setContests] = useState<Contest[]>();
+  const [notificationError, setNotificationError] = useState(false);
+  const [readIds, setReadIds] = useState<string[]>([]);
   const notificationRef = useRef<HTMLDivElement>(null);
+  const notificationStorageKey = `cybernix_read_contests:${user.id}`;
+  const hasUnread = contests?.some((contest) => !readIds.includes(contest.id));
 
-  // Redirect unauthenticated users immediately
   useEffect(() => {
+    const { pathname, search, hash } = window.location;
+    const destination = pathname + search + hash;
     if (status === 'unauthenticated') {
-      router.replace('/login');
+      router.replace(authPageUrl('/login', destination));
+    } else if (status === 'authenticated' && profileStatus === 'incomplete') {
+      router.replace(authPageUrl('/signup', destination));
     }
-  }, [status, router]);
+  }, [status, profileStatus, router]);
 
-  // Close notifications when clicking outside
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (notificationRef.current && !notificationRef.current.contains(event.target as Node)) {
-        setIsNotificationsOpen(false);
-      }
+    if (!user.id) return;
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(notificationStorageKey) ?? '[]');
+      setReadIds(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : []);
+    } catch {
+      setReadIds([]);
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
+  }, [user.id, notificationStorageKey]);
+
+  function markRead(ids: string[]) {
+    const next = [...new Set([...readIds, ...ids])].slice(-50);
+    setReadIds(next);
+    try {
+      localStorage.setItem(notificationStorageKey, JSON.stringify(next));
+    } catch {
+      // Keep read items in memory when storage is unavailable.
+    }
+  }
+
+  useEffect(() => {
+    if (!isNotificationsOpen) return;
+
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!notificationRef.current?.contains(event.target as Node)) setIsNotificationsOpen(false);
     };
-  }, []);
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsNotificationsOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [isNotificationsOpen]);
 
-  const handleMarkAllAsRead = () => {
-    setToastMessage('All notifications marked as read');
-    setTimeout(() => setToastMessage(null), 3000);
-  };
+  function toggleNotifications() {
+    const open = !isNotificationsOpen;
+    setIsNotificationsOpen(open);
+    if (open) {
+      setNotificationError(false);
+      getContests()
+        .then((feed) => setContests(upcomingContests(feed).slice(0, 5)))
+        .catch(() => setNotificationError(true));
+    }
+  }
 
-  if (status === 'unauthenticated') {
+  if (status === 'authenticated' && profileStatus === 'error') {
     return (
-      <div className="min-h-screen w-full bg-[#FFF1D6] flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-tomato-jam" />
-      </div>
+      <main className="min-h-dvh grid place-content-center justify-items-center gap-4 p-4 text-center">
+        <h1 className="text-xl font-bold" role="alert">Unable to load your profile</h1>
+        <button
+          type="button"
+          disabled={isRetryingProfile}
+          onClick={async () => {
+            setIsRetryingProfile(true);
+            try {
+              await refreshUser();
+            } finally {
+              setIsRetryingProfile(false);
+            }
+          }}
+          className="rounded-xl bg-onyx px-4 py-2 font-semibold text-white disabled:opacity-60"
+        >
+          {isRetryingProfile ? 'Retrying…' : 'Try again'}
+        </button>
+      </main>
     );
   }
 
-  
+  if (status !== 'authenticated' || profileStatus !== 'ready') {
+    return <CapybaraLoader />;
+  }
+
   return (
-    <div className="min-h-screen w-full bg-[#FFF1D6] text-onyx flex flex-col">
-      {/* Mobile Top Navbar (visible only on small screens) */}
+    <div className="min-h-dvh w-full bg-[#FFF1D6] text-onyx flex flex-col">
       <div className="lg:hidden shrink-0 sticky top-0 z-50 bg-[#FFF1D6]">
         <Navbar />
       </div>
-
       <div className="flex-1 w-full flex">
-        {/* Floating Left Bento Sidebar with Curved Active Bubble Tab Effect */}
         <Sidebar />
-
-        {/* Main Workspace Area with Custom Scrollbar & Silky Smooth Scrolling */}
-        <div className="flex-1 min-w-0 px-4 sm:px-8 py-5 flex flex-col gap-5 md:ml-72">
-          {/* Top Header Bar for Desktop/Tablet (No background, right actions only) */}
-          <header className="hidden lg:flex items-center justify-end px-0 py-1 bg-transparent border-0 shadow-none shrink-0">
-            <div className="flex items-center gap-3">
-              {/* Search and Sync Profile Buttons Removed as requested */}
-
-              {/* Notifications Bell */}
-              <div className="relative" ref={notificationRef}>
-                <button
-                  onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-                  className="relative w-9 h-9 rounded-xl bg-white border border-pine-teal/30 hover:bg-golden-sand/30 flex items-center justify-center text-onyx transition-colors cursor-pointer shadow-2xs"
-                  title="Notifications"
-                >
-                  <Bell className="w-4 h-4" />
-                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-tomato-jam"></span>
-                </button>
-
-                {/* Notifications Popover */}
-                {isNotificationsOpen && (
-                  <div className="absolute top-full right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-onyx/10 z-50 overflow-hidden">
-                    <div className="p-3.5 border-b border-onyx/5">
-                      <h4 className="text-sm font-black text-onyx">Notifications</h4>
-                    </div>
-                    <div className="max-h-80 overflow-y-auto p-2">
-                      <div className="p-2.5 rounded-xl hover:bg-golden-sand/15 transition-colors cursor-pointer border border-transparent hover:border-golden-sand/30 mb-1">
-                        <p className="text-xs font-bold text-onyx">Codeforces Round #962</p>
-                        <p className="text-[11px] text-onyx/60 mt-0.5">Starts in 2 hours. Are you ready?</p>
-                      </div>
-                      <div className="p-2.5 rounded-xl hover:bg-golden-sand/15 transition-colors cursor-pointer border border-transparent hover:border-golden-sand/30">
-                        <p className="text-xs font-bold text-onyx">Level Up!</p>
-                        <p className="text-[11px] text-onyx/60 mt-0.5">You reached Level {CURRENT_USER.level}. View new Mascot tier.</p>
-                      </div>
-                    </div>
-                    <div className="p-2 border-t border-onyx/5 text-center bg-gray-50/50">
-                      <button 
-                        onClick={handleMarkAllAsRead}
-                        className="text-[11px] font-bold text-tomato-jam hover:underline cursor-pointer"
-                      >
-                        Mark all as read
-                      </button>
-                    </div>
-                  </div>
+        <div className="flex-1 min-w-0 px-4 sm:px-8 py-5 flex flex-col gap-5 lg:ml-72">
+          <header className="hidden lg:flex items-center justify-end gap-3 py-1">
+            <div className="relative" ref={notificationRef}>
+              <button
+                type="button"
+                onClick={toggleNotifications}
+                className="relative w-9 h-9 rounded-xl bg-white border border-pine-teal/30 hover:bg-golden-sand/30 flex items-center justify-center"
+                aria-label="Notifications"
+                aria-expanded={isNotificationsOpen}
+                aria-controls="contest-notifications"
+              >
+                <Bell className="w-4 h-4" />
+                {hasUnread && <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-tomato-jam" />}
+              </button>
+              <div
+                id="contest-notifications"
+                hidden={!isNotificationsOpen}
+                className="absolute top-full right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-onyx/10 z-50"
+              >
+                <h2 className="p-3.5 border-b border-onyx/10 text-sm font-bold">Contest notifications</h2>
+                <div className="max-h-80 overflow-y-auto p-2" aria-live="polite">
+                  {notificationError && <p className="p-2 text-xs">Unable to refresh contest notifications.</p>}
+                  {!contests && !notificationError && <p className="p-2 text-xs">Loading contests…</p>}
+                  {contests?.length === 0 && <p className="p-2 text-xs">No upcoming contests.</p>}
+                  {contests?.map((contest) => (
+                    <Link
+                      key={contest.id}
+                      href={contest.isInternal ? `/contests/${contest.id}` : '/contests'}
+                      onClick={() => {
+                        markRead([contest.id]);
+                        setIsNotificationsOpen(false);
+                      }}
+                      className="block rounded-xl p-2.5 text-xs hover:bg-golden-sand/20"
+                    >
+                      <span className="block font-bold">{contest.title}</span>
+                      <span>{new Date(contest.startTime).toLocaleString()}</span>
+                    </Link>
+                  ))}
+                </div>
+                {hasUnread && (
+                  <button
+                    type="button"
+                    onClick={() => markRead((contests ?? []).map(({ id }) => id))}
+                    className="w-full border-t border-onyx/10 p-2 text-xs font-bold hover:underline"
+                  >
+                    Mark all as read
+                  </button>
                 )}
               </div>
-
-              {/* User Avatar */}
-              <Link href="/profile" className="flex items-center gap-2 pl-1" suppressHydrationWarning>
-                <img
-                  src={CURRENT_USER.avatar}
-                  alt={CURRENT_USER.name}
-                  suppressHydrationWarning
-                  className="w-9 h-9 rounded-full object-cover ring-2 ring-tomato-jam/40 shadow-2xs"
-                />
-              </Link>
             </div>
+            <Link href="/profile" aria-label="Open your profile">
+              <img src={user.avatar} alt="" className="w-9 h-9 rounded-full object-cover ring-2 ring-tomato-jam/40" />
+            </Link>
           </header>
-
-          {/* Main Page Content */}
           <main className="flex-1 w-full">{children}</main>
-
-          {/* Layout Footer */}
           <Footer />
         </div>
       </div>
-
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-onyx text-white text-xs font-extrabold shadow-xl border border-tomato-jam/40 animate-in slide-in-from-bottom-3 duration-300">
-          <span className="text-lg">✨</span>
-          <span>{toastMessage}</span>
-        </div>
-      )}
     </div>
   );
 }

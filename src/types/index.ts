@@ -134,14 +134,19 @@ export interface Editorial {
   publishedAt: string;
 }
 
+export type EditorialPreview = Omit<Editorial, 'content' | 'codeSnippet' | 'codeLanguage' | 'comments'>;
+
 export interface Contest {
   id: string;
   title: string;
-  platform: PlatformName | 'NSEC Internal';
+  platform: string;
   startTime: string;
   duration: string;
   registeredCount: number;
   isInternal?: boolean;
+  isRegisteredByMe?: boolean;
+  badge?: string;
+  ratedFor?: string;
   url: string;
   description?: string;
 }

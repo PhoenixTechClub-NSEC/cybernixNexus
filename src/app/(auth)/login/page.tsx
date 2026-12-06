@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import ParticlesBackground from '@/components/ui/ParticlesBackground';
+import { authPageUrl, getAuthDestination } from '@/lib/auth-navigation';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -24,31 +25,22 @@ export default function LoginPage() {
   // Automatically route authenticated users
   useEffect(() => {
     if (status === 'authenticated') {
-      const isComplete = (session?.user as any)?.profileComplete;
-      if (isComplete) {
-        router.replace('/dashboard');
-      } else {
-        router.replace('/signup');
-      }
+      const destination = getAuthDestination();
+      router.replace(session?.user.profileComplete ? destination : authPageUrl('/signup', destination));
     }
   }, [status, session, router]);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('error')) {
+      setError('Unable to sign in with Google. Please try again.');
+    }
+  }, []);
 
   const handleGoogleLogin = async () => {
     setIsLoading(true);
     setError('');
     try {
-      const callbackUrl = new URL(window.location.href).searchParams.get('callbackUrl') || '/dashboard';
-      const result = await signIn('google', { callbackUrl, redirect: false });
-
-      if (result?.error) {
-        setError('Unable to sign in with Google. Please try again.');
-        setIsLoading(false);
-        return;
-      }
-
-      if (result?.url) {
-        router.push(result.url);
-      }
+      await signIn('google', { callbackUrl: getAuthDestination() });
     } catch {
       setError('Connection lost. Please check your internet and try again.');
       setIsLoading(false);
@@ -90,7 +82,7 @@ export default function LoginPage() {
         <div className="bg-white/20 backdrop-blur-xl py-8 px-6 shadow-2xl shadow-onyx/10 rounded-3xl border border-white/50 sm:px-10 space-y-6">
 
           {error && (
-            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2.5 animate-in fade-in zoom-in-95 duration-150">
+            <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2.5 animate-in fade-in zoom-in-95 duration-150">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
               <span>{error}</span>
             </div>

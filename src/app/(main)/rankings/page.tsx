@@ -3,15 +3,13 @@
 
 import React, { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { getLeaderboard } from '@/lib/api';
+import { getDashboardData } from '@/lib/api';
 import { Podium } from '@/features/leaderboard/components/Podium';
 import { LeaderboardTable } from '@/features/leaderboard/components/LeaderboardTable';
 import { ContestCalendar } from '@/features/calendar/components/ContestCalendar';
 import { UserProfile, DepartmentStat } from '@/types';
 import { useUser } from '@/components/providers/UserProvider';
-import { LevelBadge } from '@/features/gamification/components/LevelBadge';
 import {
-  Trophy,
   RefreshCw,
   CheckCircle2,
 } from 'lucide-react';
@@ -36,16 +34,13 @@ export default function RankingsPage() {
 
   const loadData = async () => {
     try {
-      const [users, statsRes] = await Promise.all([
-        getLeaderboard(30),
-        fetch('/api/dashboard').then((r) => r.json()),
-      ]);
+      const { users, summary } = await getDashboardData();
       setLeaderboardUsers(users);
-      if (statsRes.success && statsRes.summary) {
-        if (Array.isArray(statsRes.summary.departmentStats)) {
+      if (summary) {
+        if (Array.isArray(summary.departmentStats)) {
           setDepartmentStats(
-            statsRes.summary.departmentStats.map((d: any, idx: number) => ({
-              name: d.department,
+            summary.departmentStats.map((d, idx) => ({
+              name: d.department as DepartmentStat['name'],
               rank: idx + 1,
               averageRating: d.averageScore || 0,
               totalSolved: d.totalSolved || 0,
@@ -56,8 +51,8 @@ export default function RankingsPage() {
             }))
           );
         }
-        if (statsRes.summary.topDepartment) {
-          setTopDeptInfo(statsRes.summary.topDepartment);
+        if (summary.topDepartment) {
+          setTopDeptInfo(summary.topDepartment);
         }
       }
     } catch (err) {
@@ -125,7 +120,7 @@ export default function RankingsPage() {
     const found = departmentStats.find((d) => d.name === (CURRENT_USER.department || 'CSE'));
     if (found) return found;
     return {
-      name: (CURRENT_USER.department || 'CSE') as any,
+      name: CURRENT_USER.department || 'CSE',
       rank: 1,
       averageRating: topDeptInfo.averageScore || 0,
       totalSolved: 0,
