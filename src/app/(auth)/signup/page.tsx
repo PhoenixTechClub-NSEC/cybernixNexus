@@ -1,5 +1,7 @@
 'use client';
 
+import { DEPARTMENTS } from '@/lib/departments';
+
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -427,25 +429,9 @@ export default function SignupPage() {
                         onChange={(e) => setDepartment(e.target.value)}
                         className="w-full px-4 py-2.5 rounded-xl border border-onyx/12 bg-golden-sand/8 text-sm text-onyx focus:outline-none focus:border-tomato-jam focus:ring-1 focus:ring-tomato-jam"
                       >
-                        <option value="AEIE">Applied Electronics & Instrumentation Engineering</option>
-                        <option value="CE">Civil Engineering</option>
-                        <option value="CSBS">Computer Science & Business Systems (CSBS)</option>
-                        <option value="CSE">Computer Science & Engineering</option>
-                        <option value="CSE-AIML">Computer Science and Engineering (AIML)</option>
-                        <option value="CSE-AIDS">Computer Science and Engineering (AIDS)</option>
-                        <option value="CSE-CyberSecurity">Computer Science and Engineering (Cyber Security)</option>
-                        <option value="CSE-DataScience">Computer Science and Engineering (Data Science)</option>
-                        <option value="CSE-IoT">Computer Science and Engineering (IoT)</option>
-                        <option value="ECE">Electronics & Communication Engineering</option>
-                        <option value="EE">Electrical Engineering</option>
-                        <option value="IT">Information Technology</option>
-                        <option value="ME">Mechanical Engineering</option>
-                        <option value="BTech-ECE">B.Tech in Electrical & Computer Engineering</option>
-                        <option value="CSIT">Computer Science and Information Technology</option>
-                        <option value="MCA-BCA">Computer Application (MCA & BCA)</option>
-                        <option value="BCA">Bachelor of Computer Application (BCA)</option>
-                        <option value="BME">Bio Medical Engineering (BME)</option>
-
+                        {Object.entries(DEPARTMENTS).map(([code, label]) => (
+                          <option key={code} value={code}>{label}</option>
+                        ))}
                       </select>
                     </div>
                     <div>

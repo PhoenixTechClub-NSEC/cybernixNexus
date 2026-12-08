@@ -38,6 +38,7 @@ export default function EditorialDetailPage() {
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [showActionMenu, setShowActionMenu] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -48,6 +49,8 @@ export default function EditorialDetailPage() {
     const fetchEditorial = async () => {
       try {
         setIsLoading(true);
+        setError(null);
+        setDeleteError('');
         const res = await fetch(`/api/editorials/${editorialId}`);
         if (!res.ok) {
           throw new Error('Failed to load editorial');
@@ -126,28 +129,20 @@ export default function EditorialDetailPage() {
   };
 
   const handleDelete = async () => {
-    if (!editorial) return;
+    if (!editorial || isDeleting || toastMessage) return;
     setIsDeleting(true);
-    
+    setDeleteError('');
+
     try {
       const res = await fetch(`/api/editorials/${editorialId}/delete`, {
         method: 'DELETE',
       });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          setToastMessage('🗑️ Editorial deleted successfully');
-          setTimeout(() => {
-            router.push('/editorials');
-          }, 1500);
-        }
-      } else {
-        setError('Failed to delete editorial');
-      }
-    } catch (err) {
-      console.error('Failed to delete editorial:', err);
-      setError('Failed to delete editorial');
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error('Unable to delete editorial. Please try again.');
+      setToastMessage('🗑️ Editorial deleted successfully');
+      setTimeout(() => router.push('/editorials'), 1500);
+    } catch {
+      setDeleteError('Unable to delete editorial. Please try again.');
     } finally {
       setIsDeleting(false);
       setShowDeleteConfirm(false);
@@ -193,6 +188,10 @@ export default function EditorialDetailPage() {
           {isPublisher && (
             <div className="relative">
               <button
+                type="button"
+                aria-label="Editorial actions"
+                aria-expanded={showActionMenu}
+                disabled={Boolean(toastMessage)}
                 onClick={() => setShowActionMenu(!showActionMenu)}
                 className="p-2 rounded-lg hover:bg-onyx/10 text-onyx transition-colors"
               >
@@ -223,6 +222,8 @@ export default function EditorialDetailPage() {
             </div>
           )}
         </div>
+
+        {deleteError && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-700">{deleteError}</p>}
 
         {/* Bento Grid Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">

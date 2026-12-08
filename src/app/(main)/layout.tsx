@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { Bell } from 'lucide-react';
+import { ContestNotifications } from '@/components/layout/ContestNotifications';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
@@ -19,13 +19,11 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
   const router = useRouter();
   const { user, profileStatus, refreshUser } = useUser();
   const [isRetryingProfile, setIsRetryingProfile] = useState(false);
-  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [notificationRefresh, refreshNotifications] = useReducer((count: number) => count + 1, 0);
   const [contests, setContests] = useState<Contest[]>();
   const [notificationError, setNotificationError] = useState(false);
   const [readIds, setReadIds] = useState<string[]>([]);
-  const notificationRef = useRef<HTMLDivElement>(null);
   const notificationStorageKey = `cybernix_read_contests:${user.id}`;
-  const hasUnread = contests?.some((contest) => !readIds.includes(contest.id));
 
   useEffect(() => {
     const { pathname, search, hash } = window.location;
@@ -58,32 +56,19 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
   }
 
   useEffect(() => {
-    if (!isNotificationsOpen) return;
+    if (status !== 'authenticated' || profileStatus !== 'ready') return;
 
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!notificationRef.current?.contains(event.target as Node)) setIsNotificationsOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setIsNotificationsOpen(false);
-    };
-    document.addEventListener('pointerdown', closeOnOutsideClick);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', closeOnOutsideClick);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
-  }, [isNotificationsOpen]);
-
-  function toggleNotifications() {
-    const open = !isNotificationsOpen;
-    setIsNotificationsOpen(open);
-    if (open) {
-      setNotificationError(false);
-      getContests()
-        .then((feed) => setContests(upcomingContests(feed).slice(0, 5)))
-        .catch(() => setNotificationError(true));
-    }
-  }
+    let active = true;
+    setNotificationError(false);
+    getContests()
+      .then((feed) => {
+        if (active) setContests(upcomingContests(feed).slice(0, 5));
+      })
+      .catch(() => {
+        if (active) setNotificationError(true);
+      });
+    return () => { active = false; };
+  }, [status, profileStatus, user.id, notificationRefresh]);
 
   if (status === 'authenticated' && profileStatus === 'error') {
     return (
@@ -112,63 +97,24 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
     return <CapybaraLoader />;
   }
 
+  const notificationProps = {
+    contests,
+    readIds,
+    loadError: notificationError,
+    refresh: refreshNotifications,
+    markRead,
+  };
+
   return (
     <div className="min-h-dvh w-full bg-[#FFF1D6] text-onyx flex flex-col">
       <div className="lg:hidden shrink-0 sticky top-0 z-50 bg-[#FFF1D6]">
-        <Navbar />
+        <Navbar notifications={<ContestNotifications {...notificationProps} />} />
       </div>
       <div className="flex-1 w-full flex">
         <Sidebar />
         <div className="flex-1 min-w-0 px-4 sm:px-8 py-5 flex flex-col gap-5 lg:ml-72">
           <header className="hidden lg:flex items-center justify-end gap-3 py-1">
-            <div className="relative" ref={notificationRef}>
-              <button
-                type="button"
-                onClick={toggleNotifications}
-                className="relative w-9 h-9 rounded-xl bg-white border border-pine-teal/30 hover:bg-golden-sand/30 flex items-center justify-center"
-                aria-label="Notifications"
-                aria-expanded={isNotificationsOpen}
-                aria-controls="contest-notifications"
-              >
-                <Bell className="w-4 h-4" />
-                {hasUnread && <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-tomato-jam" />}
-              </button>
-              <div
-                id="contest-notifications"
-                hidden={!isNotificationsOpen}
-                className="absolute top-full right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-onyx/10 z-50"
-              >
-                <h2 className="p-3.5 border-b border-onyx/10 text-sm font-bold">Contest notifications</h2>
-                <div className="max-h-80 overflow-y-auto p-2" aria-live="polite">
-                  {notificationError && <p className="p-2 text-xs">Unable to refresh contest notifications.</p>}
-                  {!contests && !notificationError && <p className="p-2 text-xs">Loading contests…</p>}
-                  {contests?.length === 0 && <p className="p-2 text-xs">No upcoming contests.</p>}
-                  {contests?.map((contest) => (
-                    <Link
-                      key={contest.id}
-                      href={contest.isInternal ? `/contests/${contest.id}` : '/contests'}
-                      onClick={() => {
-                        markRead([contest.id]);
-                        setIsNotificationsOpen(false);
-                      }}
-                      className="block rounded-xl p-2.5 text-xs hover:bg-golden-sand/20"
-                    >
-                      <span className="block font-bold">{contest.title}</span>
-                      <span>{new Date(contest.startTime).toLocaleString()}</span>
-                    </Link>
-                  ))}
-                </div>
-                {hasUnread && (
-                  <button
-                    type="button"
-                    onClick={() => markRead((contests ?? []).map(({ id }) => id))}
-                    className="w-full border-t border-onyx/10 p-2 text-xs font-bold hover:underline"
-                  >
-                    Mark all as read
-                  </button>
-                )}
-              </div>
-            </div>
+            <ContestNotifications {...notificationProps} />
             <Link href="/profile" aria-label="Open your profile">
               <img src={user.avatar} alt="" className="w-9 h-9 rounded-full object-cover ring-2 ring-tomato-jam/40" />
             </Link>

@@ -1,6 +1,8 @@
+import type { DEPARTMENTS } from '@/lib/departments';
+
 export type TierName = 'Spark' | 'Ember' | 'Flame' | 'Phoenix' | 'Ascendant';
 
-export type Department = 'CSE' | 'IT' | 'ECE' | 'AI&DS' | 'EE' | 'ME';
+export type Department = keyof typeof DEPARTMENTS | 'AI&DS';
 
 export type PlatformName = 'Codeforces' | 'LeetCode' | 'CodeChef' | 'HackerRank';
 

@@ -43,7 +43,7 @@
     background-color: #FFF1D6;
     color: #2C1F14;
     font-family: 'Google Sans', sans-serif;
-    overflow-x: hidden;
+    overflow-x: clip;
     scrollbar-gutter: stable;
     margin: 0;
     padding: 0;
@@ -52,7 +52,7 @@
   }
 
   html {
-    overflow-x: hidden;
+    overflow-x: clip;
     width: 100%;
     max-width: 100%;
   }

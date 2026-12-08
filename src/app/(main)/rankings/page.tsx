@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import { useCallback, useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { getDashboardData } from '@/lib/api';
 import { Podium } from '@/features/leaderboard/components/Podium';
@@ -31,10 +31,13 @@ export default function RankingsPage() {
     averageScore: 0,
   });
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async (signal?: AbortSignal) => {
     try {
-      const { users, summary } = await getDashboardData();
+      const { users, summary } = await getDashboardData(30, signal);
+      if (signal?.aborted) return false;
       setLeaderboardUsers(users);
       if (summary) {
         if (Array.isArray(summary.departmentStats)) {
@@ -55,36 +58,35 @@ export default function RankingsPage() {
           setTopDeptInfo(summary.topDepartment);
         }
       }
-    } catch (err) {
-      console.error('Failed to fetch rankings', err);
+      setHasLoaded(true);
+      setLoadError(false);
+      return true;
+    } catch {
+      if (!signal?.aborted) setLoadError(true);
+      return false;
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) setIsLoading(false);
     }
-  };
-
-  React.useEffect(() => {
-    loadData();
   }, []);
 
-  // Dynamically sync the logged-in user with live leaderboard data
-  const displayLeaderboardUsers = useMemo(() => {
-    return leaderboardUsers.map((u) => {
-      if (CURRENT_USER.id && u.id === CURRENT_USER.id) {
-        return {
-          ...u,
-          ...CURRENT_USER,
-          id: u.id,
-          collegeRank: u.collegeRank || CURRENT_USER.collegeRank,
-          deptRank: u.deptRank || CURRENT_USER.deptRank,
-        };
-      }
-      return u;
-    });
-  }, [leaderboardUsers, CURRENT_USER]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadData(controller.signal);
+    return () => controller.abort();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timeout = setTimeout(() => setToastMessage(null), 4000);
+    return () => clearTimeout(timeout);
+  }, [toastMessage]);
+
+  const currentRanking = leaderboardUsers.find(({ id }) => id === CURRENT_USER.id);
 
   // Trigger real Live API Sync
   const handleLiveSync = async () => {
     setIsSyncing(true);
+    setToastMessage(null);
     try {
       // Trigger live sync
       const res = await fetch('/api/student/sync', { method: 'POST' });
@@ -92,15 +94,15 @@ export default function RankingsPage() {
         throw new Error('Sync failed');
       }
       const { stats } = await res.json();
-      await loadData();
-      setToastMessage(Object.keys(stats?.errors ?? {}).length > 0
-        ? 'Some platforms could not sync. Their saved stats were kept.'
-        : 'Leaderboard standings synchronized with Codeforces, LeetCode & CodeChef!');
+      if (await loadData()) {
+        setToastMessage(Object.keys(stats?.errors ?? {}).length > 0
+          ? 'Some platforms could not sync. Their saved stats were kept.'
+          : 'Leaderboard standings synchronized with Codeforces, LeetCode & CodeChef!');
+      }
     } catch {
       setToastMessage('Sync failed. Please try again later.');
     } finally {
       setIsSyncing(false);
-      setTimeout(() => setToastMessage(null), 4000);
     }
   };
 
@@ -110,11 +112,11 @@ export default function RankingsPage() {
 
   // Filter user's department students dynamically from database records
   const cseUsers = useMemo(() => {
-    return displayLeaderboardUsers
+    return leaderboardUsers
       .filter((u) => u.department === (CURRENT_USER.department || 'CSE'))
       .filter((user) => selectedDeptYear === 'ALL' || user.year === selectedDeptYear)
       .sort((a, b) => b.cpScore - a.cpScore);
-  }, [displayLeaderboardUsers, CURRENT_USER.department, selectedDeptYear]);
+  }, [leaderboardUsers, CURRENT_USER.department, selectedDeptYear]);
 
   const userDeptStat = useMemo(() => {
     const found = departmentStats.find((d) => d.name === (CURRENT_USER.department || 'CSE'));
@@ -125,11 +127,11 @@ export default function RankingsPage() {
       averageRating: topDeptInfo.averageScore || 0,
       totalSolved: 0,
       topCoderName: CURRENT_USER.name || 'NSEC Student',
-      topCoderScore: CURRENT_USER.cpScore || 0,
+      topCoderScore: currentRanking?.cpScore ?? CURRENT_USER.cpScore,
       seasonalMultiplier: topDeptInfo.seasonalMultiplier || 2.0,
       activeStudentsCount: 1,
     };
-  }, [departmentStats, CURRENT_USER, topDeptInfo]);
+  }, [departmentStats, CURRENT_USER, currentRanking, topDeptInfo]);
 
   if (isLoading) {
     return <CapybaraLoader />;
@@ -161,10 +163,27 @@ export default function RankingsPage() {
         </div>
       </div>
 
+      {loadError && (
+        <div role="alert" className="rounded-2xl bg-white border border-onyx/12 p-4 text-sm">
+          {hasLoaded ? 'Unable to refresh rankings. Showing the last loaded standings.' : 'Unable to load rankings.'}{' '}
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={() => {
+              setIsLoading(true);
+              void loadData();
+            }}
+            className="font-bold underline disabled:opacity-60"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
       {/* TOP ROW: Ranking Visual on Left (7 Cols) + Clean Calendar on Right (5 Cols) with self-start (ZERO stretching) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT 7 COLUMNS: The Ranking Visual Card */}
-        <div className="lg:col-span-7 rounded-3xl bg-white border border-onyx/12 p-6 shadow-sm relative overflow-hidden self-start">
+        <div hidden={!hasLoaded} className="lg:col-span-7 rounded-3xl bg-white border border-onyx/12 p-6 shadow-sm relative overflow-hidden self-start">
           {/* Subtle decorative background blur circles */}
           <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full bg-golden-sand/15 blur-3xl pointer-events-none"></div>
           <div className="absolute -bottom-16 -left-16 w-56 h-56 rounded-full bg-tomato-jam/10 blur-3xl pointer-events-none"></div>
@@ -183,7 +202,7 @@ export default function RankingsPage() {
 
           {/* TOP 3 PODIUM VISUAL */}
           <div className="relative z-10 py-2">
-            <Podium users={displayLeaderboardUsers} onSelectUser={handleViewProfile} />
+            <Podium users={leaderboardUsers} onSelectUser={handleViewProfile} />
           </div>
 
           {/* TAB 2: DEPARTMENT BATTLE BUBBLES VISUALIZER */}
@@ -246,19 +265,19 @@ export default function RankingsPage() {
 
           {/* Bottom legend note */}
           <div className="relative z-10 pt-3 mt-3 border-t border-onyx/10 flex items-center justify-between text-[11px] text-onyx/70">
-            <span suppressHydrationWarning>{CURRENT_USER.name}: #{CURRENT_USER.collegeRank} Overall College Ranking</span>
-            <span className="font-bold text-pine-teal">● Live Sync Active</span>
+            <span suppressHydrationWarning>{CURRENT_USER.name}: #{currentRanking?.collegeRank ?? CURRENT_USER.collegeRank} Overall College Ranking</span>
+            {!loadError && <span className="font-bold text-pine-teal">● Live Sync Active</span>}
           </div>
         </div>
 
         {/* RIGHT 5 COLUMNS: Professional White Contest Calendar Component with self-start (ZERO stretching) */}
-        <div className="lg:col-span-5 rounded-3xl bg-white border border-onyx/12 p-6 shadow-sm self-start" suppressHydrationWarning>
+        <div className="lg:col-start-8 lg:col-span-5 rounded-3xl bg-white border border-onyx/12 p-6 shadow-sm self-start" suppressHydrationWarning>
           <ContestCalendar />
         </div>
       </div>
 
       {/* BOTTOM ROW: 70% Global All Students List on Left + 30% User's Department (CSE) on Right (both self-start, zero stretch) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div hidden={!hasLoaded} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT (8 COLUMNS): Whole List of ALL Students */}
         <div className="lg:col-span-8 rounded-3xl bg-white border border-onyx/12 p-6 shadow-sm self-start content-visibility-auto">
           <div className="mb-4">
@@ -282,7 +301,7 @@ export default function RankingsPage() {
 
           {/* LeaderboardTable rendering ALL departments */}
           <LeaderboardTable
-            users={displayLeaderboardUsers}
+            users={leaderboardUsers}
             onSelectUser={handleViewProfile}
             defaultDepartment="ALL"
           />
@@ -290,7 +309,7 @@ export default function RankingsPage() {
           {/* Table Footer */}
           <div className="pt-3 mt-3 border-t border-onyx/10 flex items-center justify-between text-xs text-onyx/60">
             <span>Click any student row to inspect multi-platform CP scores and solved problems.</span>
-            <span className="font-bold text-onyx">Rankings Updated Live</span>
+            {!loadError && <span className="font-bold text-onyx">Rankings Updated Live</span>}
           </div>
         </div>
 
@@ -306,13 +325,14 @@ export default function RankingsPage() {
                 {CURRENT_USER.department || 'CSE'} ONLY • {userDeptStat.seasonalMultiplier.toFixed(1)}x
               </span>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xl font-black text-onyx">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="min-w-0 wrap-anywhere text-xl font-black text-onyx">
                 {CURRENT_USER.department || 'CSE'} Dept Leaderboard
               </h3>
 
               {/* Year Filter Switcher */}
               <select
+                aria-label="Filter department standings by year"
                 value={selectedDeptYear}
                 onChange={(e) => setSelectedDeptYear(e.target.value)}
                 className="px-2.5 py-1 rounded-xl bg-[#FFF1D6] border border-onyx/15 text-xs font-bold text-onyx focus:outline-none focus:ring-1 focus:ring-tomato-jam cursor-pointer"
@@ -413,7 +433,7 @@ export default function RankingsPage() {
 
       {/* TOAST NOTIFICATION */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-onyx text-white text-xs font-extrabold shadow-xl border border-tomato-jam/40 animate-in slide-in-from-bottom-3 duration-300">
+        <div role="status" className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-onyx text-white text-xs font-extrabold shadow-xl border border-tomato-jam/40 animate-in slide-in-from-bottom-3 duration-300">
           <CheckCircle2 className="w-4 h-4 text-golden-sand shrink-0" />
           <span>{toastMessage}</span>
         </div>

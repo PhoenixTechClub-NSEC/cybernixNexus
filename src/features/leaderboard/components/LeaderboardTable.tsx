@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useRef } from 'react';
 import { UserProfile, Department } from '@/types';
+import { DEPARTMENTS } from '@/lib/departments';
 import { LevelBadge } from '@/features/gamification/components/LevelBadge';
 import {
   Search,
@@ -23,21 +24,13 @@ export function LeaderboardTable({
   onSelectUser,
   defaultDepartment = 'ALL',
 }: LeaderboardTableProps) {
-  const [selectedDept, setSelectedDept] = useState<Department | 'ALL'>(defaultDepartment);
+  const [selectedDept, setSelectedDept] = useState<string>(defaultDepartment);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'cpScore' | 'solved' | 'streak'>('cpScore');
 
   const tableContainerRef = useRef<HTMLDivElement>(null);
 
-  const departments: (Department | 'ALL')[] = [
-    'ALL',
-    'CSE',
-    'IT',
-    'ECE',
-    'AI&DS',
-    'EE',
-    'ME',
-  ];
+  const departments = new Set([...Object.keys(DEPARTMENTS), 'AI&DS', ...users.map(({ department }) => department)]);
 
   const filteredUsers = useMemo(() => {
     return users
@@ -160,13 +153,13 @@ export function LeaderboardTable({
         <div className="flex items-center pb-2 md:pb-0">
           <select
             value={selectedDept}
-            onChange={(e) => setSelectedDept(e.target.value as Department | 'ALL')}
+            onChange={(e) => setSelectedDept(e.target.value)}
+            aria-label="Filter by department"
             className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-[#FFF1D6] text-onyx border border-golden-sand/40 hover:border-tomato-jam/50 focus:outline-none focus:ring-2 focus:ring-tomato-jam/20 focus:border-tomato-jam cursor-pointer shadow-sm transition-all"
           >
-            {departments.map((dept) => (
-              <option key={dept} value={dept}>
-                {dept === 'ALL' ? 'All Departments' : `${dept} Dept`}
-              </option>
+            <option value="ALL">All Departments</option>
+            {[...departments].map((department) => (
+              <option key={department} value={department}>{department} Dept</option>
             ))}
           </select>
         </div>

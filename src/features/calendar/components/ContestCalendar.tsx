@@ -171,14 +171,14 @@ export function ContestCalendar({
   };
 
   return (
-    <div className="w-full space-y-4 relative">
+    <div className="@container/calendar w-full space-y-4 relative">
       {isLoading && (
         <div className="absolute inset-0 z-50 bg-white/50 backdrop-blur-sm flex items-center justify-center rounded-[2rem]">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-tomato-jam"></div>
         </div>
       )}
       {/* Calendar Month & Navigation Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-onyx/10">
+      <div className="flex flex-col @sm/calendar:flex-row @sm/calendar:items-center justify-between gap-3 pb-3 border-b border-onyx/10">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-golden-sand/25 text-tomato-jam flex items-center justify-center font-black shadow-2xs shrink-0">
             <CalendarDays className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -191,7 +191,7 @@ export function ContestCalendar({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0">
+        <div className="flex items-center gap-1.5 self-end @sm/calendar:self-auto shrink-0">
           <button
             type="button"
             onClick={() => moveMonth(-1)}
@@ -292,10 +292,10 @@ export function ContestCalendar({
               return (
                 <div
                   key={ev.id}
-                  className="p-3 rounded-xl bg-white border border-onyx/12 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-3 rounded-xl bg-white border border-onyx/12 shadow-2xs flex flex-col @md/calendar:flex-row @md/calendar:items-center justify-between gap-3"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${getPlatformBadgeStyle(
                           ev.platform
@@ -307,7 +307,7 @@ export function ContestCalendar({
                         {isRegistered ? 'Registered 🎯' : ev.badge}
                       </span>
                     </div>
-                    <h4 className="text-xs font-black text-onyx leading-snug">
+                    <h4 className="text-xs font-black text-onyx leading-snug wrap-anywhere">
                       {ev.title}
                     </h4>
                     <div className="flex flex-wrap items-center gap-3 text-[11px] text-onyx/70">
@@ -323,7 +323,7 @@ export function ContestCalendar({
                   {ev.url.startsWith('/contests/') ? (
                     <Link
                       href={ev.url}
-                      className="w-full sm:w-auto px-3.5 py-1.5 rounded-xl bg-tomato-jam text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center"
+                      className="w-full @md/calendar:w-auto px-3.5 py-1.5 rounded-xl bg-tomato-jam text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center"
                     >
                       <span>{isRegistered ? 'View Pass' : 'Register'}</span>
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -333,7 +333,7 @@ export function ContestCalendar({
                       href={ev.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="w-full sm:w-auto px-3.5 py-1.5 rounded-xl bg-tomato-jam text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center"
+                      className="w-full @md/calendar:w-auto px-3.5 py-1.5 rounded-xl bg-tomato-jam text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center"
                     >
                       <span>Open Link</span>
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -343,7 +343,7 @@ export function ContestCalendar({
                       type="button"
                       disabled={isRegistered || registeringId !== undefined}
                       onClick={() => handleRegister(ev)}
-                      className={`w-full sm:w-auto px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center ${isRegistered
+                      className={`w-full @md/calendar:w-auto px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center ${isRegistered
                           ? 'bg-emerald-600 text-white cursor-default'
                           : 'bg-tomato-jam text-white hover:bg-red-700'
                         }`}
