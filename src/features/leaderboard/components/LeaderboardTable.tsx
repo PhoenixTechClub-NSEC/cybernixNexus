@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useRef } from 'react';
 import { UserProfile, Department } from '@/types';
+import { DEPARTMENTS } from '@/lib/departments';
 import { LevelBadge } from '@/features/gamification/components/LevelBadge';
 import {
   Search,
@@ -23,21 +24,13 @@ export function LeaderboardTable({
   onSelectUser,
   defaultDepartment = 'ALL',
 }: LeaderboardTableProps) {
-  const [selectedDept, setSelectedDept] = useState<Department | 'ALL'>(defaultDepartment);
+  const [selectedDept, setSelectedDept] = useState<string>(defaultDepartment);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'cpScore' | 'solved' | 'streak'>('cpScore');
 
   const tableContainerRef = useRef<HTMLDivElement>(null);
 
-  const departments: (Department | 'ALL')[] = [
-    'ALL',
-    'CSE',
-    'IT',
-    'ECE',
-    'AI&DS',
-    'EE',
-    'ME',
-  ];
+  const departments = new Set([...Object.keys(DEPARTMENTS), 'AI&DS', ...users.map(({ department }) => department)]);
 
   const filteredUsers = useMemo(() => {
     return users
@@ -160,20 +153,20 @@ export function LeaderboardTable({
         <div className="flex items-center pb-2 md:pb-0">
           <select
             value={selectedDept}
-            onChange={(e) => setSelectedDept(e.target.value as Department | 'ALL')}
+            onChange={(e) => setSelectedDept(e.target.value)}
+            aria-label="Filter by department"
             className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-[#FFF1D6] text-onyx border border-golden-sand/40 hover:border-tomato-jam/50 focus:outline-none focus:ring-2 focus:ring-tomato-jam/20 focus:border-tomato-jam cursor-pointer shadow-sm transition-all"
           >
-            {departments.map((dept) => (
-              <option key={dept} value={dept}>
-                {dept === 'ALL' ? 'All Departments' : `${dept} Dept`}
-              </option>
+            <option value="ALL">All Departments</option>
+            {[...departments].map((department) => (
+              <option key={department} value={department}>{department} Dept</option>
             ))}
           </select>
         </div>
 
         {/* Search Input & Sort Selector */}
-        <div className="flex items-center gap-3">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-0">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-onyx/70" />
             <input
               type="text"
@@ -185,7 +178,7 @@ export function LeaderboardTable({
           </div>
 
           {/* Simple Sort Toggle */}
-          <div className="hidden sm:flex items-center gap-1 bg-white border border-onyx/12 rounded-xl p-1 text-xs font-medium">
+          <div className="flex flex-wrap items-center gap-1 bg-white border border-onyx/12 rounded-xl p-1 text-xs font-medium">
             <button
               onClick={() => setSortBy('cpScore')}
               onMouseEnter={handlePillEnter}
@@ -226,8 +219,8 @@ export function LeaderboardTable({
         </div>
       </div>
 
-      <div className="w-full">
-        <table className="w-full text-left border-collapse">
+      <div className="w-full overflow-x-auto" tabIndex={0} role="region" aria-label="Rankings table">
+        <table className="w-full min-w-[40rem] text-left border-collapse">
           <thead>
             <tr className="border-b border-onyx/12 bg-golden-sand/5 text-[11px] font-bold uppercase tracking-wider text-onyx/70">
               <th className="py-3 px-4 text-center w-14">Rank</th>
@@ -283,12 +276,22 @@ export function LeaderboardTable({
                       <div className="flex flex-col items-start gap-1.5">
                         <img
                           src={user.avatar}
-                          alt={user.name}
+                          alt=""
+                          loading="lazy"
                           className="row-avatar w-9 h-9 rounded-full object-cover ring-1 ring-pine-teal/20 will-change-transform"
                         />
-                        <p className="font-bold text-onyx group-hover:text-tomato-jam transition-colors">
-                          {user.name}
-                        </p>
+                        {onSelectUser ? (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onSelectUser(user);
+                            }}
+                            className="text-left font-bold text-onyx hover:underline"
+                          >
+                            {user.name}
+                          </button>
+                        ) : <p className="font-bold text-onyx">{user.name}</p>}
                       </div>
                     </td>
 

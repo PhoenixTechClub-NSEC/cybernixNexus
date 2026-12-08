@@ -3,12 +3,13 @@ import { getServerSession } from 'next-auth';
 import { unstable_cache } from 'next/cache';
 import { authOptions } from '@/lib/auth';
 import prisma from '@/lib/prisma';
+import { getStudentActivity } from '@/lib/student-activity';
 
 export const dynamic = 'force-dynamic';
 
-// Cached public computation of leaderboard and summary metrics
-// Cache TTL: 300 seconds (5 minutes), revalidated on-demand via 'dashboard' tag
-const getCachedDashboardData = unstable_cache(
+const dashboardCache = { revalidate: 300, tags: ['dashboard'] };
+
+const getCachedLeaderboard = unstable_cache(
   async (take: number) => {
     // 1. Fetch top students ordered by totalScore desc using Prisma index
     const rawStudents = await prisma.student.findMany({
@@ -22,7 +23,7 @@ const getCachedDashboardData = unstable_cache(
         id: true,
         userId: true,
         name: true,
-        rollNumber: true,
+        username: true,
         department: true,
         graduationYear: true,
         profileComplete: true,
@@ -36,7 +37,6 @@ const getCachedDashboardData = unstable_cache(
         user: {
           select: {
             name: true,
-            email: true,
             image: true,
           },
         },
@@ -44,16 +44,18 @@ const getCachedDashboardData = unstable_cache(
       },
     });
 
+    const { summaries } = await getStudentActivity(rawStudents.map(({ id }) => id));
+
     // Format top users with rank
-    const students = rawStudents.map((student, index) => {
+    return rawStudents.map((student, index) => {
       const rank = student.stats?.ranking ?? (index + 1);
       return {
         id: student.id,
         userId: student.userId,
         name: student.name,
-        email: student.user?.email || null,
+        username: student.username,
         image: student.user?.image || null,
-        rollNumber: student.rollNumber,
+        ...summaries.get(student.id),
         department: student.department,
         graduationYear: student.graduationYear,
         profileComplete: student.profileComplete,
@@ -89,7 +91,14 @@ const getCachedDashboardData = unstable_cache(
       };
     });
 
-    // 2. Fetch minimal fields from all students to calculate aggregate department and tier metrics
+  },
+  ['dashboard-leaderboard'],
+  dashboardCache,
+);
+
+const getCachedDashboardSummary = unstable_cache(
+  async () => {
+    // Fetch the fields needed to calculate department and tier metrics.
     const allStudentStats = await prisma.student.findMany({
       select: {
         department: true,
@@ -182,47 +191,58 @@ const getCachedDashboardData = unstable_cache(
     };
 
     return {
-      students,
-      summary: {
-        totalStudents,
-        totalRegisteredStudents,
-        totalProblemsSolved,
-        averageTotalScore,
-        departmentStats,
-        topDepartment,
-        tierDistribution,
-        topPerformers: students.slice(0, 5),
-      },
+      totalStudents,
+      totalRegisteredStudents,
+      totalProblemsSolved,
+      averageTotalScore,
+      departmentStats,
+      topDepartment,
+      tierDistribution,
     };
   },
-  ['dashboard-public-metrics'],
-  {
-    revalidate: 300,
-    tags: ['dashboard'],
-  }
+  ['dashboard-summary'],
+  dashboardCache,
 );
+
+export type DashboardSummary = Awaited<ReturnType<typeof getCachedDashboardSummary>>;
+export type DashboardStudent = Omit<Awaited<ReturnType<typeof getCachedLeaderboard>>[number], 'userId'>;
 
 export async function GET(request: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const sessionUser = session?.user as { id?: string } | undefined;
-    const currentUserId = sessionUser?.id || null;
-
     const { searchParams } = new URL(request.url);
+    if (searchParams.get('view') === 'summary') {
+      const summary = await getCachedDashboardSummary();
+      return NextResponse.json({ success: true, summary });
+    }
+
     const limitParam = searchParams.get('limit');
     const parsedLimit = limitParam ? parseInt(limitParam, 10) : 30;
     const take = Math.max(1, Math.min(100, isNaN(parsedLimit) ? 30 : parsedLimit));
 
-    // Retrieve cached leaderboard and platform metrics (0 DB reads when cache is warm)
-    const { students, summary } = await getCachedDashboardData(take);
+    const [session, students, summary] = await Promise.all([
+      getServerSession(authOptions),
+      getCachedLeaderboard(take),
+      getCachedDashboardSummary(),
+    ]);
+    const currentUserId = session?.user.id;
+    const publicStudents = students.map(({ userId: _userId, ...student }) => student);
 
     // Extract current authenticated user stats if logged in
-    let currentUser = currentUserId
+    const rankedCurrentUser = currentUserId
       ? students.find((s) => s.userId === currentUserId) || null
       : null;
 
-    // Only if logged-in user is not in the top leaderboard do we execute a single targeted read
-    if (currentUserId && !currentUser) {
+    let currentUser = rankedCurrentUser
+      ? { ...rankedCurrentUser, email: session?.user.email ?? null, rollNumber: null as string | null }
+      : null;
+
+    if (currentUserId && rankedCurrentUser && currentUser) {
+      const ownStudent = await prisma.student.findUnique({
+        where: { id: rankedCurrentUser.id },
+        select: { rollNumber: true },
+      });
+      currentUser.rollNumber = ownStudent?.rollNumber ?? null;
+    } else if (currentUserId) {
       const dbUser = await prisma.student.findUnique({
         where: { userId: currentUserId },
         select: {
@@ -230,6 +250,7 @@ export async function GET(request: Request) {
           userId: true,
           name: true,
           rollNumber: true,
+          username: true,
           department: true,
           graduationYear: true,
           profileComplete: true,
@@ -245,11 +266,14 @@ export async function GET(request: Request) {
         },
       });
       if (dbUser) {
+        const { summaries } = await getStudentActivity([dbUser.id]);
         currentUser = {
           id: dbUser.id,
           userId: dbUser.userId,
           name: dbUser.name,
           email: dbUser.user?.email || null,
+          username: dbUser.username,
+          ...summaries.get(dbUser.id),
           image: dbUser.user?.image || null,
           rollNumber: dbUser.rollNumber,
           department: dbUser.department,
@@ -291,8 +315,8 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: true,
       currentUser,
-      summary,
-      students,
+      summary: { ...summary, topPerformers: publicStudents.slice(0, 5) },
+      students: publicStudents,
     });
   } catch (error: unknown) {
     const errorMsg = error instanceof Error ? error.message : 'Internal server error';

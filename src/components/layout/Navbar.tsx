@@ -22,11 +22,11 @@ import {
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { useUser } from '@/components/providers/UserProvider';
-import { LevelBadge } from '@/features/gamification/components/LevelBadge';
+import { getDashboardSummary } from '@/lib/api';
 
 gsap.registerPlugin(useGSAP);
 
-export function Navbar() {
+export function Navbar({ notifications }: { notifications?: React.ReactNode }) {
   const pathname = usePathname();
   const { user: CURRENT_USER, logout } = useUser();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -35,17 +35,11 @@ export function Navbar() {
   const profileDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch('/api/dashboard')
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.success && data.summary?.topDepartment) {
-          setTopDept({
-            name: data.summary.topDepartment.department || 'CSE',
-            multiplier: data.summary.topDepartment.seasonalMultiplier || 2.0,
-          });
-        }
+    getDashboardSummary()
+      .then(({ topDepartment }) => {
+        setTopDept({ name: topDepartment.department, multiplier: topDepartment.seasonalMultiplier });
       })
-      .catch(() => { });
+      .catch(() => {});
   }, []);
 
   const streakMultiplier = (1 + (CURRENT_USER.currentStreak ?? 0) * 0.01).toFixed(2);
@@ -53,6 +47,32 @@ export function Navbar() {
   const headerRef = useRef<HTMLElement>(null);
   const streakFlameRef = useRef<SVGSVGElement>(null);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+
+    function closeOnOutsideClick(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!mobileMenuRef.current?.contains(target) && !mobileMenuButtonRef.current?.contains(target)) {
+        setMobileMenuOpen(false);
+      }
+    }
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+        mobileMenuButtonRef.current?.focus();
+      }
+    }
+
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [mobileMenuOpen]);
 
   const isAdminOrSuperAdmin = CURRENT_USER.role === 'ADMIN' || CURRENT_USER.role === 'SUPERADMIN';
 
@@ -295,7 +315,7 @@ export function Navbar() {
           </div>
 
           {/* Desktop Navigation Links */}
-          <nav className="hidden md:flex items-center gap-1">
+          <nav className="hidden lg:flex items-center gap-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive =
@@ -322,12 +342,17 @@ export function Navbar() {
           </nav>
 
           {/* Mobile Right: Menu Button */}
-          <div className="flex md:hidden items-center">
+          <div className="flex lg:hidden shrink-0 items-center gap-1">
+            {notifications}
             <button
+              ref={mobileMenuButtonRef}
+              type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className="p-2 rounded-lg text-onyx/70 hover:bg-golden-sand/12 cursor-pointer transition-colors"
               title="Menu"
               aria-label="Toggle Navigation Menu"
+              aria-expanded={mobileMenuOpen}
+              aria-controls={mobileMenuOpen ? 'mobile-navigation' : undefined}
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -436,7 +461,9 @@ export function Navbar() {
       {mobileMenuOpen && (
         <div
           ref={mobileMenuRef}
-          className="md:hidden border-t border-onyx/12 bg-white px-4 pt-2 pb-6 space-y-3 will-change-transform"
+          id="mobile-navigation"
+          data-lenis-prevent
+          className="lg:hidden max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain border-t border-onyx/12 bg-white px-4 pt-2 pb-6 space-y-3 will-change-transform"
         >
           <Link
             href="/profile"

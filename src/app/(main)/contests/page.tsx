@@ -11,99 +11,66 @@ import {
   Users,
 } from 'lucide-react';
 import CapybaraLoader from '@/components/ui/CapybaraLoader';
-
-interface ContestItem {
-  id: string;
-  title: string;
-  platform: string;
-  startTime: string;
-  duration: string;
-  registeredCount: number;
-  isInternal: boolean;
-  isRegisteredByMe?: boolean;
-  url?: string;
-  badge?: string;
-  ratedFor?: string;
-  description?: string;
-}
-
-const DEFAULT_FLAGSHIP_START = '2026-08-30T18:00:00.000Z';
+import { getContests, upcomingContests } from '@/lib/api';
+import type { Contest } from '@/types';
 
 export default function ContestsPage() {
   const [filter, setFilter] = useState<'ALL' | 'Internal' | 'Codeforces' | 'LeetCode' | 'CodeChef'>('ALL');
-  const [contests, setContests] = useState<ContestItem[]>([]);
+  const [contests, setContests] = useState<Contest[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [registeredMap, setRegisteredMap] = useState<Record<string, boolean>>({});
+  const [loadError, setLoadError] = useState(false);
+  const [registeringId, setRegisteringId] = useState<string>();
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const fetchContestsList = async () => {
+    setIsLoading(true);
+    setLoadError(false);
     try {
-      setIsLoading(true);
-      const res = await fetch('/api/contests');
-      
-      if (!res.ok) {
-        console.error('Failed to fetch contests:', res.status);
-        return;
-      }
-
-      const data = await res.json();
-      if (data.success && Array.isArray(data.contests)) {
-        setContests(data.contests);
-        const regMap: Record<string, boolean> = {};
-        data.contests.forEach((c: ContestItem) => {
-          if (c.isRegisteredByMe) regMap[c.id] = true;
-        });
-        setRegisteredMap(regMap);
-      }
-    } catch (err) {
-      console.error('Failed to fetch contests:', err);
+      setContests(await getContests());
+    } catch {
+      setLoadError(true);
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchContestsList();
+    void fetchContestsList();
   }, []);
 
   const handleRegisterContest = async (contestId: string, title: string) => {
+    setRegisteringId(contestId);
+    setToastMessage(null);
     try {
       const res = await fetch('/api/contests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ contestId }),
       });
-
-      if (!res.ok) {
-        setToastMessage('Unable to register. Please try again.');
-        return;
-      }
-
       const data = await res.json();
-      if (data.success) {
-        setRegisteredMap((prev) => ({ ...prev, [contestId]: true }));
-        setToastMessage(`Enrolled successfully in ${title}!`);
-        setTimeout(() => setToastMessage(null), 4000);
-        fetchContestsList();
-      } else {
-        setToastMessage('Unable to register. Please try again.');
-      }
-    } catch (err) {
-      console.error('Registration failed:', err);
-      setToastMessage('Connection lost. Please check your internet and try again.');
+      if (!res.ok || !data.success) throw new Error(data.error || 'Unable to register. Please try again.');
+      setContests((items) => items.map((contest) => contest.id === contestId
+        ? { ...contest, isRegisteredByMe: true, registeredCount: data.registeredCount ?? contest.registeredCount }
+        : contest));
+      setToastMessage(`Enrolled in ${title}.`);
+    } catch (error) {
+      setToastMessage(error instanceof Error ? error.message : 'Unable to register.');
+    } finally {
+      setRegisteringId(undefined);
     }
   };
 
+  const upcoming = useMemo(() => upcomingContests(contests), [contests]);
   const flagshipContest = useMemo(() => {
-    return contests.find((c) => Boolean(c.isInternal || c.platform === 'NSEC Internal' || c.url?.startsWith('/contests/'))) || contests[0] || null;
-  }, [contests]);
+    return upcoming.find((c) => Boolean(c.isInternal || c.platform === 'NSEC Internal' || c.url?.startsWith('/contests/'))) || upcoming[0] || null;
+  }, [upcoming]);
 
-  const filteredContests = useMemo(() => contests.filter((cnt) => {
+  const filteredContests = useMemo(() => upcoming.filter((cnt) => {
     const isInternal = Boolean(cnt.isInternal || cnt.platform === 'NSEC Internal' || cnt.url?.startsWith('/contests/'));
     if (filter === 'ALL') return true;
     if (filter === 'Internal') return isInternal;
     return cnt.platform === filter;
-  }), [contests, filter]);
+  }), [upcoming, filter]);
 
   if (isLoading) {
     return <CapybaraLoader />;
@@ -126,6 +93,13 @@ export default function ContestsPage() {
           </p>
         </div>
       </div>
+
+      {loadError && (
+        <div role="alert" className="rounded-2xl bg-white p-4">
+          Unable to load contests.{' '}
+          <button type="button" className="font-bold underline" onClick={fetchContestsList}>Try again</button>
+        </div>
+      )}
 
       {toastMessage && (
         <div className="p-4 rounded-2xl bg-white border border-onyx/12 text-onyx font-bold text-sm shadow-md flex items-center gap-2.5">
@@ -171,7 +145,7 @@ export default function ContestsPage() {
                   href={`/contests/${flagshipContest.id}`}
                   className="w-full md:w-auto px-6 sm:px-8 py-3.5 rounded-2xl font-black text-sm shadow-lg transition-transform cursor-pointer inline-flex items-center justify-center gap-2 bg-tomato-jam text-white hover:scale-105 shadow-tomato-jam/30 text-center"
                 >
-                  <span>{registeredMap[flagshipContest.id] ? 'View Pass & Arena' : 'Register & Details'}</span>
+                  <span>{flagshipContest.isRegisteredByMe ? 'View Pass & Arena' : 'Register & Details'}</span>
                   <ExternalLink className="w-4 h-4 shrink-0" />
                 </Link>
               ) : flagshipContest.url && flagshipContest.url.startsWith('http') ? (
@@ -187,15 +161,15 @@ export default function ContestsPage() {
               ) : (
                 <button
                   type="button"
-                  disabled={registeredMap[flagshipContest.id]}
+                  disabled={flagshipContest.isRegisteredByMe || registeringId !== undefined}
                   onClick={() => handleRegisterContest(flagshipContest.id, flagshipContest.title)}
                   className={`w-full md:w-auto px-6 sm:px-8 py-3.5 rounded-2xl font-black text-sm shadow-lg transition-transform cursor-pointer text-center ${
-                    registeredMap[flagshipContest.id]
+                    flagshipContest.isRegisteredByMe
                       ? 'bg-emerald-600 text-white cursor-default'
                       : 'bg-tomato-jam text-white hover:scale-105 shadow-tomato-jam/30'
                   }`}
                 >
-                  {registeredMap[flagshipContest.id] ? 'Enrolled in Contest ✓' : 'Register for Contest'}
+                  {flagshipContest.isRegisteredByMe ? 'Enrolled in Contest ✓' : 'Register for Contest'}
                 </button>
               )}
             </div>
@@ -206,7 +180,7 @@ export default function ContestsPage() {
       {/* Main Grid: Multi-Platform Calendar on Left, List on Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
         <div className="lg:col-span-7 bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-6 border border-onyx/12 shadow-sm">
-          <ContestCalendar />
+          <ContestCalendar contests={contests} onRegister={handleRegisterContest} />
         </div>
 
         {/* Filterable Contest List */}
@@ -235,7 +209,7 @@ export default function ContestsPage() {
               </div>
             ) : filteredContests.length > 0 ? (
               filteredContests.map((c) => {
-                const isReg = registeredMap[c.id];
+                const isReg = c.isRegisteredByMe;
                 return (
                   <div
                     key={c.id}
@@ -283,7 +257,7 @@ export default function ContestsPage() {
                       ) : (
                         <button
                           type="button"
-                          disabled={isReg}
+                          disabled={isReg || registeringId !== undefined}
                           onClick={() => handleRegisterContest(c.id, c.title)}
                           className={`px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
                             isReg
