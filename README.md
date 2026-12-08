@@ -1,5 +1,6 @@
 # Cybernix Nexus
 
+
 ![Cybernix Nexus Banner](./public/banner.jpg)
 
 An inter-department algorithmic coding and competitive programming platform for Netaji Subhash Engineering College (NSEC).
