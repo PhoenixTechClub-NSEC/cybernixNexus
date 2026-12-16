@@ -402,6 +402,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           success: true,
           message: 'Already registered for this contest',
+          registeredCount: Math.max(contest.registeredCount, contest._count.registrations),
           isRegistered: true,
         });
       }
@@ -436,6 +437,7 @@ export async function POST(req: Request) {
       return NextResponse.json({
         success: true,
         message: `Successfully registered for ${contest.title}!`,
+        registeredCount: Math.max(contest.registeredCount, contest._count.registrations) + 1,
         isRegistered: true,
       });
     });

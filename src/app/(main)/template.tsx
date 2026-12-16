@@ -16,7 +16,6 @@ export default function MainTemplate({ children }: { children: React.ReactNode }
       // Smooth page transition
       gsap.from(containerRef.current, {
         opacity: 0,
-        y: 12,
         duration: 0.35,
         ease: 'power2.out',
         clearProps: 'all',
@@ -28,7 +27,7 @@ export default function MainTemplate({ children }: { children: React.ReactNode }
   return (
     <div
       ref={containerRef}
-      className="w-full h-full flex flex-col will-change-transform"
+      className="w-full h-full flex flex-col"
     >
       {children}
     </div>

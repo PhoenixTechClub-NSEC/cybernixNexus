@@ -13,7 +13,7 @@ export async function proxy(req: NextRequest) {
         "/contests",
         "/editorials",
         "/rankings",
-        "/signup",
+        "/admin",
     ];
 
     const isProtectedRoute = protectedRoutes.some(
@@ -22,12 +22,8 @@ export async function proxy(req: NextRequest) {
 
     if (isProtectedRoute && !token) {
         const loginUrl = new URL("/login", req.url);
-        loginUrl.searchParams.set("callbackUrl", pathname);
+        loginUrl.searchParams.set("callbackUrl", pathname + req.nextUrl.search);
         return NextResponse.redirect(loginUrl);
-    }
-
-    if (pathname === "/login" && token) {
-        return NextResponse.redirect(new URL("/dashboard", req.url));
     }
 
     return NextResponse.next();
@@ -47,8 +43,7 @@ export const config = {
         "/editorials/:path*",
         "/rankings",
         "/rankings/:path*",
-        "/signup",
-        "/signup/:path*",
-        "/login",
+        "/admin",
+        "/admin/:path*",
     ],
 };

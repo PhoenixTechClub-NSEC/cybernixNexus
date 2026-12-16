@@ -129,8 +129,8 @@ export function StatsGrid({ user }: StatsGridProps) {
 
         {/* Card 2: Synced CP Profiles */}
         <div className="rounded-2xl bg-white border border-onyx/12 p-6 shadow-sm md:col-span-2">
-          <div className="flex items-center justify-between mb-4">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+            <div className="min-w-0 flex-[1_1_15rem]">
               <h4 className="text-sm font-bold text-onyx uppercase tracking-wider flex items-center gap-1.5">
                 <Globe className="w-4 h-4 text-dark-amethyst" />
                 Multi-Platform Rating Synchronization
@@ -139,7 +139,7 @@ export function StatsGrid({ user }: StatsGridProps) {
                 Connected profiles across Codeforces, LeetCode, CodeChef, and HackerRank.
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 text-xs font-bold text-onyx/70 bg-pine-teal/5 px-2.5 py-1 rounded-full border border-onyx/12">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Synced Active

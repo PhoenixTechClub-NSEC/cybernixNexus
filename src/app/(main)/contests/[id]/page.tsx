@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, use } from 'react';
+import React, { useState, useEffect, useCallback, useRef, use } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import {
@@ -90,11 +90,13 @@ function useCountdown(targetDateStr?: string | null) {
   useEffect(() => {
     if (!targetDateStr) return;
     const target = new Date(targetDateStr).getTime();
+    if (!Number.isFinite(target)) return;
+    let timer: ReturnType<typeof setTimeout>;
 
     const calculate = () => {
       const now = Date.now();
       const diff = Math.max(0, target - now);
-      const totalSeconds = Math.floor(diff / 1000);
+      const totalSeconds = Math.ceil(diff / 1000);
 
       const days = Math.floor(totalSeconds / (3600 * 24));
       const hours = Math.floor((totalSeconds % (3600 * 24)) / 3600);
@@ -109,11 +111,11 @@ function useCountdown(targetDateStr?: string | null) {
         isCompleted: totalSeconds <= 0,
         totalSeconds,
       });
+      if (diff > 0) timer = setTimeout(calculate, diff % 1000 || 1000);
     };
 
     calculate();
-    const interval = setInterval(calculate, 1000);
-    return () => clearInterval(interval);
+    return () => clearTimeout(timer);
   }, [targetDateStr]);
 
   return timeLeft;
@@ -133,10 +135,12 @@ export default function ContestDetailPage({
   const [userRegistration, setUserRegistration] = useState<UserRegistration | null>(null);
   const [currentUserProfile, setCurrentUserProfile] = useState<CurrentUserProfile | null>(null);
   const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loadStatus, setLoadStatus] = useState<'loading' | 'ready' | 'not-found' | 'error'>('loading');
+  const contestRequest = useRef<AbortController | null>(null);
 
   // Registration Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const registrationDialog = useRef<HTMLDialogElement>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedPass, setCopiedPass] = useState(false);
@@ -145,43 +149,60 @@ export default function ContestDetailPage({
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
   const [studentIdNumber, setStudentIdNumber] = useState('');
-  const [academicYear, setAcademicYear] = useState('1st Year');
+  const [academicYear, setAcademicYear] = useState('');
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [hackerrank, setHackerrank] = useState('');
 
   const fetchContestData = useCallback(async () => {
+    contestRequest.current?.abort();
+    const controller = new AbortController();
+    contestRequest.current = controller;
+    const { signal } = controller;
+    setLoadStatus('loading');
+
     try {
-      setIsLoading(true);
-      const res = await fetch(`/api/contests/${contestId}`);
-      if (!res.ok) {
-        console.error('Failed to fetch contest:', res.status);
+      const res = await fetch(`/api/contests/${contestId}`, { signal, cache: 'no-store' });
+      if (signal.aborted) return;
+      if (res.status === 404) {
+        setContest(null);
+        setLoadStatus('not-found');
         return;
       }
+      if (!res.ok) throw new Error('Unable to load contest details');
       const data = await res.json();
-      if (data.success && data.contest) {
-        setContest(data.contest);
-        setIsRegistered(Boolean(data.isRegistered));
-        setUserRegistration(data.userRegistration || null);
-        setCurrentUserProfile(data.currentUserProfile || null);
-        setRegisteredUsers(data.registeredUsers || []);
-      }
-    } catch (err) {
-      console.error('Error loading contest details:', err);
-    } finally {
-      setIsLoading(false);
+      if (signal.aborted) return;
+      if (!data.success || !data.contest) throw new Error('Unable to load contest details');
+
+      setContest(data.contest);
+      setIsRegistered(Boolean(data.isRegistered));
+      setUserRegistration(data.userRegistration || null);
+      setCurrentUserProfile(data.currentUserProfile || null);
+      setRegisteredUsers(data.registeredUsers || []);
+      setLoadStatus('ready');
+    } catch {
+      if (!signal.aborted) setLoadStatus('error');
     }
   }, [contestId]);
 
   useEffect(() => {
-    if (contestId) {
-      fetchContestData();
-    }
-  }, [contestId, authStatus, fetchContestData]);
+    if (authStatus === 'loading') return;
+    void fetchContestData();
+    return () => contestRequest.current?.abort();
+  }, [authStatus, fetchContestData]);
 
   // Timers
   const startCountdown = useCountdown(contest?.startTime);
   const linkCountdown = useCountdown(contest?.linkUnlockTime);
+  const registrationCountdown = useCountdown(contest?.registrationDeadline);
+  const isRegistrationClosed = Boolean(contest?.isRegistrationClosed || (contest?.registrationDeadline && registrationCountdown.isCompleted));
+
+  useEffect(() => {
+    const dialog = registrationDialog.current;
+    if (!isModalOpen || loadStatus !== 'ready' || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [isModalOpen, loadStatus]);
 
   // Pre-fill modal fields freely when user data is available
   useEffect(() => {
@@ -219,6 +240,7 @@ export default function ContestDetailPage({
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (isRegistrationClosed || isSubmitting) return;
 
     if (!username.trim() || !fullName.trim() || !studentIdNumber.trim() || !academicYear.trim() || !email.trim() || !phoneNumber.trim() || !hackerrank.trim()) {
       setFormError('Please fill out all required fields.');
@@ -257,22 +279,36 @@ export default function ContestDetailPage({
     }
   };
 
-  if (isLoading) {
+  if (loadStatus === 'loading') {
     return <CapybaraLoader />;
   }
 
-  if (!contest) {
+  if (loadStatus === 'error' || !contest) {
+    const unavailable = loadStatus === 'error';
     return (
       <div className="max-w-3xl mx-auto py-16 px-4 text-center space-y-4">
-        <h2 className="text-2xl font-black text-onyx">Contest Not Found</h2>
-        <p className="text-sm text-onyx/70">The requested event could not be found or has been removed.</p>
-        <Link
-          href="/contests"
-          className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-tomato-jam text-white font-bold text-sm shadow-md"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back to Contests Calendar</span>
-        </Link>
+        <h2 className="text-2xl font-black text-onyx">{unavailable ? 'Unable to load contest' : 'Contest Not Found'}</h2>
+        <p className="text-sm text-onyx/70">
+          {unavailable ? 'Contest details are temporarily unavailable.' : 'The requested event could not be found or has been removed.'}
+        </p>
+        <div className="flex flex-wrap justify-center gap-3">
+          {unavailable && (
+            <button
+              type="button"
+              onClick={fetchContestData}
+              className="px-6 py-3 rounded-2xl bg-white border border-onyx/12 font-bold text-sm"
+            >
+              Try again
+            </button>
+          )}
+          <Link
+            href="/contests"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-tomato-jam text-white font-bold text-sm shadow-md"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to Contests Calendar</span>
+          </Link>
+        </div>
       </div>
     );
   }
@@ -366,7 +402,7 @@ export default function ContestDetailPage({
                 <Clock className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                 Reg Deadline
               </span>
-              <p className={`text-xs sm:text-sm font-black truncate ${contest.isRegistrationClosed ? 'text-rose-400' : 'text-emerald-300'}`}>
+              <p className={`text-xs sm:text-sm font-black truncate ${isRegistrationClosed ? 'text-rose-400' : 'text-emerald-300'}`}>
                 {contest.registrationDeadline
                   ? new Date(contest.registrationDeadline).toLocaleDateString([], { month: 'short', day: 'numeric' })
                   : 'Open'}
@@ -606,20 +642,20 @@ export default function ContestDetailPage({
           <div className="space-y-2">
             <span
               className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                contest.isRegistrationClosed
+                isRegistrationClosed
                   ? 'bg-rose-100 text-rose-700'
                   : 'bg-golden-sand/30 text-onyx'
               }`}
             >
-              {contest.isRegistrationClosed ? 'Registration Closed' : 'Registration Open'}
+              {isRegistrationClosed ? 'Registration Closed' : 'Registration Open'}
             </span>
             <h2 className="text-xl sm:text-2xl font-black text-onyx">
-              {contest.isRegistrationClosed
+              {isRegistrationClosed
                 ? 'Registration Deadline Passed'
                 : `Ready to take on ${contest.title}?`}
             </h2>
             <p className="text-xs sm:text-sm text-onyx/70 max-w-lg">
-              {contest.isRegistrationClosed
+              {isRegistrationClosed
                 ? `The registration window for ${contest.title} closed on ${
                     contest.registrationDeadline
                       ? new Date(contest.registrationDeadline).toLocaleString()
@@ -630,7 +666,7 @@ export default function ContestDetailPage({
           </div>
 
           <div className="shrink-0 w-full md:w-auto">
-            {contest.isRegistrationClosed ? (
+            {isRegistrationClosed ? (
               <div className="w-full md:w-auto text-center px-6 py-3.5 rounded-2xl bg-rose-50 text-rose-700 font-black text-sm border border-rose-200">
                 Registrations Closed
               </div>
@@ -716,6 +752,8 @@ export default function ContestDetailPage({
                       <span>Timer completed - Access Arena</span>
                     </button>
                   )
+                ) : isRegistrationClosed ? (
+                  <p className="text-xs font-bold text-rose-700">Registration closed</p>
                 ) : (
                   <button
                     type="button"
@@ -781,7 +819,7 @@ export default function ContestDetailPage({
                 </p>
               ) : (
                 <p className="text-tomato-jam font-bold">
-                  The participation link is currently unlocked for registered students only. Complete your registration above to gain access.
+                  The participation link is currently unlocked for registered students only.{!isRegistrationClosed && ' Complete your registration above to gain access.'}
                 </p>
               )
             ) : (
@@ -863,17 +901,28 @@ export default function ContestDetailPage({
 
       {/* Registration Modal Dialog */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-lg w-full p-4 sm:p-6 md:p-8 shadow-2xl border border-onyx/10 space-y-4 sm:space-y-6 my-auto max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
+        <dialog
+          ref={registrationDialog}
+          aria-labelledby="contest-registration-title"
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!isSubmitting) setIsModalOpen(false);
+          }}
+          data-lenis-prevent
+          className="fixed inset-0 m-auto w-[calc(100%-1.5rem)] max-w-lg max-h-[92dvh] overflow-y-auto overscroll-contain rounded-2xl sm:rounded-3xl border border-onyx/10 bg-white text-onyx shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-xs"
+        >
+          <div className="p-4 sm:p-6 md:p-8 space-y-4 sm:space-y-6">
             <div className="flex items-center justify-between">
               <div className="min-w-0 pr-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-tomato-jam">
                   Contest Registration
                 </span>
-                <h3 className="text-xl sm:text-2xl font-black text-onyx truncate">{contest.title}</h3>
+                <h3 id="contest-registration-title" className="text-xl sm:text-2xl font-black text-onyx wrap-anywhere">{contest.title}</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close registration"
+                disabled={isSubmitting}
                 onClick={() => setIsModalOpen(false)}
                 className="w-8 h-8 rounded-full bg-onyx/5 hover:bg-onyx/10 flex items-center justify-center text-onyx/60 font-bold cursor-pointer shrink-0"
               >
@@ -881,10 +930,10 @@ export default function ContestDetailPage({
               </button>
             </div>
 
-            {formError && (
-              <div className="p-3 rounded-xl bg-tomato-jam/10 border border-tomato-jam/20 text-tomato-jam text-xs font-bold flex items-center gap-2">
+            {(isRegistrationClosed || formError) && (
+              <div role="alert" className="p-3 rounded-xl bg-tomato-jam/10 border border-tomato-jam/20 text-tomato-jam text-xs font-bold flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{formError}</span>
+                <span>{isRegistrationClosed ? 'The registration deadline has passed.' : formError}</span>
               </div>
             )}
 
@@ -947,6 +996,7 @@ export default function ContestDetailPage({
                     onChange={(e) => setAcademicYear(e.target.value)}
                     className="w-full px-4 py-2.5 rounded-xl bg-white border border-onyx/15 focus:border-tomato-jam text-xs sm:text-sm font-bold text-onyx outline-hidden"
                   >
+                    <option value="" disabled>Select your year</option>
                     <option value="1st Year">1st Year</option>
                     <option value="2nd Year">2nd Year</option>
                     <option value="3rd Year">3rd Year</option>
@@ -1017,8 +1067,8 @@ export default function ContestDetailPage({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-tomato-jam text-white text-xs font-black shadow-md hover:scale-105 transition-transform cursor-pointer flex items-center justify-center gap-2 text-center"
+                  disabled={isSubmitting || isRegistrationClosed}
+                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-tomato-jam text-white text-xs font-black shadow-md enabled:hover:scale-105 transition-transform cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 flex items-center justify-center gap-2 text-center"
                 >
                   {isSubmitting ? (
                     <span>Registering...</span>
@@ -1032,7 +1082,7 @@ export default function ContestDetailPage({
               </div>
             </form>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

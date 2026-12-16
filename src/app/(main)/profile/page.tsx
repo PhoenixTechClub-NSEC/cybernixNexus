@@ -144,7 +144,6 @@ export default function ProfilePage() {
             studentId={CURRENT_USER.id}
             currentStreak={CURRENT_USER.currentStreak}
             maxStreak={CURRENT_USER.maxStreak}
-            totalSolved={CURRENT_USER.solvedByDifficulty.total}
           />
 
           {/* STATS & DSA BREAKDOWN */}

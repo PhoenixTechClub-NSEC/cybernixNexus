@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Flame, Calendar, CheckCircle2, Loader2 } from 'lucide-react';
 
 interface DayDetail {
@@ -13,67 +13,62 @@ interface HeatmapProps {
   studentId?: string;
   currentStreak?: number;
   maxStreak?: number;
-  totalSolved?: number;
 }
 
 export function Heatmap({
   studentId,
   currentStreak: initialStreak = 0,
   maxStreak: initialMaxStreak = 0,
-  totalSolved: initialTotal = 0,
 }: HeatmapProps) {
-  const [hoveredDay, setHoveredDay] = useState<{
-    date: string;
-    count: number;
-  } | null>(null);
+  const [hoveredCell, setHoveredCell] = useState<number>();
+  const [selectedCell, setSelectedCell] = useState<number>();
+  const gridRef = useRef<HTMLDivElement>(null);
 
   const [gridData, setGridData] = useState<number[][]>([]);
   const [dayDetails, setDayDetails] = useState<DayDetail[][]>([]);
   const [currentStreak, setCurrentStreak] = useState<number>(initialStreak);
   const [maxStreak, setMaxStreak] = useState<number>(initialMaxStreak);
-  const [totalSolved, setTotalSolved] = useState<number>(initialTotal);
+  const [periodSolves, setPeriodSolves] = useState<number | null>(null);
+  const [activityError, setActivityError] = useState(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   useEffect(() => {
-    let isMounted = true;
+    const controller = new AbortController();
     const fetchActivity = async () => {
       setIsLoading(true);
+      setActivityError(false);
+      setPeriodSolves(null);
+      setSelectedCell(undefined);
+      setHoveredCell(undefined);
       try {
         const url = studentId
           ? `/api/student/activity?studentId=${encodeURIComponent(studentId)}`
           : '/api/student/activity';
-        const res = await fetch(url);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && isMounted) {
-            if (Array.isArray(data.gridData)) {
-              setGridData(data.gridData);
-            }
-            if (Array.isArray(data.dayDetails)) {
-              setDayDetails(data.dayDetails);
-            }
-            if (typeof data.currentStreak === 'number') {
-              setCurrentStreak(data.currentStreak);
-            }
-            if (typeof data.maxStreak === 'number') {
-              setMaxStreak(data.maxStreak);
-            }
-            if (typeof data.totalSolved === 'number') {
-              setTotalSolved(data.totalSolved);
-            }
-          }
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) throw new Error('Unable to load activity');
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (!data.success) throw new Error('Unable to load activity');
+        setGridData(data.gridData);
+        setDayDetails(data.dayDetails);
+        setCurrentStreak(data.currentStreak);
+        setMaxStreak(data.maxStreak);
+        setPeriodSolves(data.periodSolves);
+      } catch {
+        if (!controller.signal.aborted) {
+          setGridData([]);
+          setDayDetails([]);
+          setActivityError(true);
         }
-      } catch (err) {
-        console.error('Failed to load student activity:', err);
       } finally {
-        if (isMounted) setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     };
 
     fetchActivity();
 
     return () => {
-      isMounted = false;
+      controller.abort();
     };
   }, [studentId]);
 
@@ -85,6 +80,16 @@ export function Heatmap({
     if (count === 4) return 'bg-pine-teal/90 hover:bg-pine-teal';
     return 'bg-pine-teal hover:bg-[#083d36]';
   };
+
+  const activeCell = hoveredCell ?? selectedCell;
+  const activeDay = activeCell === undefined ? undefined : dayDetails[Math.floor(activeCell / 7)]?.[activeCell % 7];
+  const keyboardCell = selectedCell ?? (gridData.length * 7 - 1);
+
+  useEffect(() => {
+    if (gridRef.current && dayDetails.length) {
+      gridRef.current.scrollLeft = gridRef.current.scrollWidth;
+    }
+  }, [dayDetails]);
 
   // Compute month headers aligned with the 52-week columns
   const monthLabels = useMemo(() => {
@@ -101,7 +106,7 @@ export function Heatmap({
     dayDetails.forEach((week, wIdx) => {
       if (week.length > 0) {
         const d = new Date(week[0].date);
-        const monthName = d.toLocaleDateString('en-US', { month: 'short' });
+        const monthName = d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
         if (monthName !== lastMonth) {
           labels.push({ text: monthName, colIndex: wIdx });
           lastMonth = monthName;
@@ -125,7 +130,7 @@ export function Heatmap({
             {isLoading && <Loader2 className="w-4 h-4 text-pine-teal animate-spin ml-2" />}
           </div>
           <p className="text-xs text-onyx/70 mt-0.5">
-            Blank cells turn green automatically whenever a problem solution is accepted on any synced platform.
+            Daily solve counts from LeetCode and Codeforces.
           </p>
         </div>
 
@@ -149,7 +154,7 @@ export function Heatmap({
                 12m Total
               </p>
               <p className="text-sm font-black text-onyx leading-none">
-                {totalSolved} Solves
+                {periodSolves === null ? '—' : `${periodSolves} Solves`}
               </p>
             </div>
           </div>
@@ -157,8 +162,8 @@ export function Heatmap({
       </div>
 
       {/* Month Labels & Activity Grid */}
-      <div className="overflow-x-auto pb-2 custom-scrollbar">
-        <div className="min-w-[680px]">
+      <div ref={gridRef} className="overflow-x-auto pb-2 custom-scrollbar">
+        <div className="w-max max-w-none [--cell-size:1.25rem] sm:[--cell-size:.75rem]">
           {/* Aligned Month Labels */}
           {Array.isArray(monthLabels) && typeof monthLabels[0] === 'object' ? (
             <div className="relative h-5 text-[11px] font-bold text-onyx/70 mb-1">
@@ -166,7 +171,7 @@ export function Heatmap({
                 <span
                   key={idx}
                   className="absolute"
-                  style={{ left: `${(m.colIndex / 52) * 100}%` }}
+                  style={{ left: `calc(${m.colIndex} * (var(--cell-size) + .25rem))` }}
                 >
                   {m.text}
                 </span>
@@ -181,26 +186,35 @@ export function Heatmap({
           )}
 
           {/* Activity Matrix */}
-          <div className="flex gap-1 pt-1">
+          <div className="flex gap-1 pt-1" aria-label="Daily activity">
             {gridData.map((week, wIdx) => (
               <div key={wIdx} className="flex flex-col gap-1">
                 {week.map((count, dIdx) => {
                   const detail = dayDetails[wIdx]?.[dIdx];
                   const displayDate = detail ? detail.formattedDate : `Day ${wIdx * 7 + dIdx + 1}`;
 
+                  const index = wIdx * 7 + dIdx;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={dIdx}
-                      onMouseEnter={() =>
-                        setHoveredDay({
-                          date: displayDate,
-                          count,
-                        })
-                      }
-                      onMouseLeave={() => setHoveredDay(null)}
-                      className={`w-3 h-3 rounded-2xs cursor-pointer transition-colors ${getCellColor(
-                        count
-                      )}`}
+                      data-day-index={index}
+                      tabIndex={index === keyboardCell ? 0 : -1}
+                      aria-label={`${displayDate}, ${count} ${count === 1 ? 'problem' : 'problems'} solved`}
+                      onPointerEnter={(event) => {
+                        if (event.pointerType === 'mouse') setHoveredCell(index);
+                      }}
+                      onPointerLeave={() => setHoveredCell(undefined)}
+                      onClick={() => setSelectedCell(index)}
+                      onFocus={() => setSelectedCell(index)}
+                      onKeyDown={(event) => {
+                        const step = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[event.key];
+                        if (step === undefined) return;
+                        event.preventDefault();
+                        if ((step === -1 && dIdx === 0) || (step === 1 && dIdx === 6)) return;
+                        gridRef.current?.querySelector<HTMLButtonElement>(`[data-day-index="${index + step}"]`)?.focus();
+                      }}
+                      className={`size-[var(--cell-size)] rounded-2xs cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 ${getCellColor(count)}`}
                     />
                   );
                 })}
@@ -222,17 +236,19 @@ export function Heatmap({
           <span className="text-onyx/70">More</span>
         </div>
 
-        <div className="text-onyx/70 font-medium min-h-[20px]">
-          {hoveredDay ? (
+        <div className="text-onyx/70 font-medium min-h-[20px]" aria-live="polite">
+          {activityError ? (
+            <span>Unable to load activity.</span>
+          ) : activeDay ? (
             <span className="inline-flex items-center gap-1.5 font-bold text-onyx">
               <span className="w-2 h-2 rounded-full bg-pine-teal"></span>
-              {hoveredDay.count === 0
+              {activeDay.count === 0
                 ? '0 problems solved'
-                : `${hoveredDay.count} problem${hoveredDay.count === 1 ? '' : 's'} solved`}
-              <span className="text-onyx/70 font-normal">on {hoveredDay.date}</span>
+                : `${activeDay.count} problem${activeDay.count === 1 ? '' : 's'} solved`}
+              <span className="text-onyx/70 font-normal">on {activeDay.formattedDate}</span>
             </span>
           ) : (
-            <span className="text-onyx/70">Hover over any square to inspect activity count</span>
+            <span className="text-onyx/70">Select or hover over a day to see its activity</span>
           )}
         </div>
       </div>

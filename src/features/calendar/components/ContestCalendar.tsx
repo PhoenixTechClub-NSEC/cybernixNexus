@@ -2,6 +2,8 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
+import { getContests } from '@/lib/api';
+import type { Contest } from '@/types';
 import {
   ChevronLeft,
   ChevronRight,
@@ -23,84 +25,90 @@ export interface ContestEvent {
   isInternal?: boolean;
 }
 
-export function ContestCalendar() {
+function formatDateKey(date: Date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+export function ContestCalendar({
+  contests,
+  onRegister,
+}: {
+  contests?: Contest[];
+  onRegister?: (id: string, title: string) => Promise<void>;
+}) {
   const now = new Date();
   const [currentMonth, setCurrentMonth] = useState<Date>(new Date(now.getFullYear(), now.getMonth(), 1));
   const [selectedDate, setSelectedDate] = useState<Date>(now);
 
-  const [contestDB, setContestDB] = useState<Record<string, ContestEvent[]>>({});
-  const [isLoading, setIsLoading] = useState(true);
-  const [registeredMap, setRegisteredMap] = useState<Record<string, boolean>>({});
-
-  const fetchContests = async () => {
-    try {
-      setIsLoading(true);
-      const res = await fetch('/api/contests');
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.contests)) {
-          const grouped: Record<string, ContestEvent[]> = {};
-          const regMap: Record<string, boolean> = {};
-
-          data.contests.forEach((c: any) => {
-            const dateObj = new Date(c.startTime);
-            const y = dateObj.getFullYear();
-            const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-            const d = String(dateObj.getDate()).padStart(2, '0');
-            const dateKey = `${y}-${m}-${d}`;
-
-            const event: ContestEvent = {
-              id: c.id,
-              title: c.title,
-              time: dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              duration: c.duration,
-              platform: c.platform,
-              badge: c.badge || (c.isInternal ? 'Championship 🏆' : 'Rated Match'),
-              ratedFor: c.ratedFor || 'All Users',
-              url: c.url || '#',
-              type: 'major',
-            };
-
-            if (!grouped[dateKey]) grouped[dateKey] = [];
-            grouped[dateKey].push(event);
-
-            if (c.isRegisteredByMe) {
-              regMap[c.id] = true;
-            }
-          });
-
-          setContestDB(grouped);
-          setRegisteredMap(regMap);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to fetch contests calendar from database:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const [loadedContests, setLoadedContests] = useState<Contest[]>();
+  const [loadError, setLoadError] = useState(false);
+  const [registrationError, setRegistrationError] = useState('');
+  const [registeringId, setRegisteringId] = useState<string>();
+  const [registeredIds, setRegisteredIds] = useState<string[]>([]);
+  const hasSharedFeed = contests !== undefined;
+  const feed = contests ?? loadedContests;
+  const isLoading = !feed && !loadError;
 
   useEffect(() => {
-    fetchContests();
-  }, [currentMonth]);
+    if (hasSharedFeed) return;
+    let active = true;
+    getContests()
+      .then((data) => { if (active) setLoadedContests(data); })
+      .catch(() => { if (active) setLoadError(true); });
+    return () => { active = false; };
+  }, [hasSharedFeed]);
 
-  const handleRegister = async (contestId: string, url: string) => {
-    if (!url.startsWith('http')) {
-      try {
-        const res = await fetch('/api/contests', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contestId }),
-        });
-        const data = await res.json();
-        if (data.success) {
-          setRegisteredMap((prev) => ({ ...prev, [contestId]: true }));
-        }
-      } catch (err) {
-        console.error('Registration failed:', err);
-      }
+  const contestDB = useMemo(() => {
+    const grouped: Record<string, ContestEvent[]> = {};
+    for (const contest of feed ?? []) {
+      const date = new Date(contest.startTime);
+      const key = formatDateKey(date);
+      (grouped[key] ??= []).push({
+        id: contest.id,
+        title: contest.title,
+        time: date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        duration: contest.duration,
+        platform: contest.platform,
+        badge: contest.badge || (contest.isInternal ? 'Championship' : 'Rated Match'),
+        ratedFor: contest.ratedFor || 'All Users',
+        url: contest.url || '#',
+        type: 'major',
+        isInternal: contest.isInternal,
+      });
     }
-  };
+    return grouped;
+  }, [feed]);
+
+  const registered = useMemo(() => new Set([
+    ...registeredIds,
+    ...(feed ?? []).filter((contest) => contest.isRegisteredByMe).map(({ id }) => id),
+  ]), [feed, registeredIds]);
+
+  async function handleRegister(contest: ContestEvent) {
+    setRegistrationError('');
+    setRegisteringId(contest.id);
+    try {
+      if (onRegister) {
+        await onRegister(contest.id, contest.title);
+        return;
+      }
+      const res = await fetch('/api/contests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contestId: contest.id }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Unable to register.');
+      setRegisteredIds((ids) => [...ids, contest.id]);
+    } catch (error) {
+      setRegistrationError(error instanceof Error ? error.message : 'Unable to register.');
+    } finally {
+      setRegisteringId(undefined);
+    }
+  }
 
   const monthNames = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -132,23 +140,14 @@ export function ContestCalendar() {
     return days;
   }, [currentMonth]);
 
-  const formatDateKey = (date: Date): string => {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, '0');
-    const d = String(date.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  };
-
   const selectedKey = formatDateKey(selectedDate);
   const eventsForSelectedDate = contestDB[selectedKey] || [];
 
-  const handlePrevMonth = () => {
-    setCurrentMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
-  };
-
-  const handleNextMonth = () => {
-    setCurrentMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
-  };
+  function moveMonth(offset: number) {
+    const next = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + offset, 1);
+    setCurrentMonth(next);
+    setSelectedDate(next);
+  }
 
   const handleToday = () => {
     const today = new Date();
@@ -172,14 +171,14 @@ export function ContestCalendar() {
   };
 
   return (
-    <div className="w-full space-y-4 relative">
+    <div className="@container/calendar w-full space-y-4 relative">
       {isLoading && (
         <div className="absolute inset-0 z-50 bg-white/50 backdrop-blur-sm flex items-center justify-center rounded-[2rem]">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-tomato-jam"></div>
         </div>
       )}
       {/* Calendar Month & Navigation Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-onyx/10">
+      <div className="flex flex-col @sm/calendar:flex-row @sm/calendar:items-center justify-between gap-3 pb-3 border-b border-onyx/10">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-golden-sand/25 text-tomato-jam flex items-center justify-center font-black shadow-2xs shrink-0">
             <CalendarDays className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -192,10 +191,10 @@ export function ContestCalendar() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0">
+        <div className="flex items-center gap-1.5 self-end @sm/calendar:self-auto shrink-0">
           <button
             type="button"
-            onClick={handlePrevMonth}
+            onClick={() => moveMonth(-1)}
             className="p-1.5 sm:p-2 rounded-xl border border-onyx/12 hover:bg-onyx/5 text-onyx/80 transition-colors cursor-pointer"
             title="Previous Month"
           >
@@ -210,7 +209,7 @@ export function ContestCalendar() {
           </button>
           <button
             type="button"
-            onClick={handleNextMonth}
+            onClick={() => moveMonth(1)}
             className="p-1.5 sm:p-2 rounded-xl border border-onyx/12 hover:bg-onyx/5 text-onyx/80 transition-colors cursor-pointer"
             title="Next Month"
           >
@@ -284,17 +283,19 @@ export function ContestCalendar() {
           </span>
         </div>
 
-        {eventsForSelectedDate.length > 0 ? (
+        {registrationError && <p role="alert" className="text-xs text-rose-700">{registrationError}</p>}
+        {loadError && <p role="alert" className="text-xs text-rose-700">Unable to load contests.</p>}
+        {!loadError && (eventsForSelectedDate.length > 0 ? (
           <div className="space-y-3">
             {eventsForSelectedDate.map((ev) => {
-              const isRegistered = registeredMap[ev.id];
+              const isRegistered = registered.has(ev.id);
               return (
                 <div
                   key={ev.id}
-                  className="p-3 rounded-xl bg-white border border-onyx/12 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-3 rounded-xl bg-white border border-onyx/12 shadow-2xs flex flex-col @md/calendar:flex-row @md/calendar:items-center justify-between gap-3"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${getPlatformBadgeStyle(
                           ev.platform
@@ -306,7 +307,7 @@ export function ContestCalendar() {
                         {isRegistered ? 'Registered 🎯' : ev.badge}
                       </span>
                     </div>
-                    <h4 className="text-xs font-black text-onyx leading-snug">
+                    <h4 className="text-xs font-black text-onyx leading-snug wrap-anywhere">
                       {ev.title}
                     </h4>
                     <div className="flex flex-wrap items-center gap-3 text-[11px] text-onyx/70">
@@ -322,7 +323,7 @@ export function ContestCalendar() {
                   {ev.url.startsWith('/contests/') ? (
                     <Link
                       href={ev.url}
-                      className="w-full sm:w-auto px-3.5 py-1.5 rounded-xl bg-tomato-jam text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center"
+                      className="w-full @md/calendar:w-auto px-3.5 py-1.5 rounded-xl bg-tomato-jam text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center"
                     >
                       <span>{isRegistered ? 'View Pass' : 'Register'}</span>
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -332,7 +333,7 @@ export function ContestCalendar() {
                       href={ev.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="w-full sm:w-auto px-3.5 py-1.5 rounded-xl bg-tomato-jam text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center"
+                      className="w-full @md/calendar:w-auto px-3.5 py-1.5 rounded-xl bg-tomato-jam text-white text-xs font-bold hover:bg-red-700 transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center"
                     >
                       <span>Open Link</span>
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -340,14 +341,14 @@ export function ContestCalendar() {
                   ) : (
                     <button
                       type="button"
-                      disabled={isRegistered}
-                      onClick={() => handleRegister(ev.id, ev.url)}
-                      className={`w-full sm:w-auto px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center ${isRegistered
+                      disabled={isRegistered || registeringId !== undefined}
+                      onClick={() => handleRegister(ev)}
+                      className={`w-full @md/calendar:w-auto px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs text-center ${isRegistered
                           ? 'bg-emerald-600 text-white cursor-default'
                           : 'bg-tomato-jam text-white hover:bg-red-700'
                         }`}
                     >
-                      <span>{isRegistered ? 'Enrolled ✓' : 'Register'}</span>
+                      <span>{isRegistered ? 'Enrolled ✓' : registeringId === ev.id ? 'Registering…' : 'Register'}</span>
                     </button>
                   )}
                 </div>
@@ -364,7 +365,7 @@ export function ContestCalendar() {
               No contests scheduled on this date. Perfect day for practice and problem upsolving!
             </p>
           </div>
-        )}
+        ))}
       </div>
 
       {/* Calendar Legend */}

@@ -72,12 +72,11 @@ export async function GET(
           fullName: student.name || sessionUser.name || '',
           email: sessionUser.email || '',
           studentIdNumber: student.rollNumber && !student.rollNumber.startsWith('TEMP-') ? student.rollNumber : '',
-          academicYear: student.graduationYear ? (
-            student.graduationYear === 2029 ? '1st Year' :
-            student.graduationYear === 2028 ? '2nd Year' :
-            student.graduationYear === 2027 ? '3rd Year' :
-            student.graduationYear === 2026 ? '4th Year' : '1st Year'
-          ) : '1st Year',
+          academicYear: student.graduationYear
+            ? ['1st Year', '2nd Year', '3rd Year', '4th Year'][
+                Math.max(0, Math.min(3, new Date().getFullYear() + 4 - student.graduationYear))
+              ]
+            : '',
           hackerrank: student.hackerrank || '',
           hasReservedSpot: Boolean(reg),
         };

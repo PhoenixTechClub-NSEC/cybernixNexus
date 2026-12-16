@@ -335,13 +335,13 @@ export default function EditEditorialPage() {
                 onChange={(e) => setNewTag(e.target.value)}
                 onKeyPress={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddTag())}
                 placeholder="Add a topic tag"
-                className="flex-1 px-4 py-2.5 text-sm rounded-xl border border-onyx/12 bg-golden-sand/8 text-onyx focus:outline-none focus:border-tomato-jam placeholder:text-onyx/40"
+                className="min-w-0 flex-1 px-4 py-2.5 text-sm rounded-xl border border-onyx/12 bg-golden-sand/8 text-onyx focus:outline-none focus:border-tomato-jam placeholder:text-onyx/40"
               />
               <button
                 type="button"
                 onClick={handleAddTag}
                 disabled={formData.tags.length >= 10}
-                className="px-4 py-2.5 rounded-xl bg-tomato-jam hover:bg-[#E8890C] text-white font-bold text-sm transition-colors inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="shrink-0 px-4 py-2.5 rounded-xl bg-tomato-jam hover:bg-[#E8890C] text-white font-bold text-sm transition-colors inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Plus className="w-4 h-4" />
                 Add

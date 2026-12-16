@@ -8,23 +8,12 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
-    // Find only the student ID for the current user, or fall back to top student by score
-    const sessionUser = session?.user as { id?: string } | undefined;
-    const userId = sessionUser?.id;
+    const userId = session?.user.id;
+    if (!userId) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
 
-    const student = userId
-      ? await prisma.student.findUnique({
-          where: { userId },
-          select: { id: true },
-        })
-        ?? await prisma.student.findFirst({
-            orderBy: { stats: { totalScore: 'desc' } },
-            select: { id: true },
-          })
-      : await prisma.student.findFirst({
-          orderBy: { stats: { totalScore: 'desc' } },
-          select: { id: true },
-        });
+    const student = await prisma.student.findUnique({ where: { userId }, select: { id: true } });
 
     if (!student) {
       return NextResponse.json({
@@ -72,16 +61,15 @@ export async function GET() {
     const sumLastWeek = lastWeekLC.reduce((a, b) => a + b, 0) + lastWeekCF.reduce((a, b) => a + b, 0);
     const sumThisWeek = thisWeekLC.reduce((a, b) => a + b, 0) + thisWeekCF.reduce((a, b) => a + b, 0);
 
-    const calcChange = (curr: number, prev: number): string => {
-      if (prev === 0 && curr === 0) return '+0%';
-      if (prev === 0) return `+${curr * 100}%`;
+    const calcChange = (curr: number, prev: number): string | null => {
+      if (prev === 0) return curr === 0 ? '+0%' : null;
       const diff = Math.round(((curr - prev) / prev) * 100);
       return diff >= 0 ? `+${diff}%` : `${diff}%`;
     };
 
     const thisWeekChange = calcChange(sumThisWeek, sumLastWeek);
     const lastWeekChange = calcChange(sumLastWeek, sumTwoWeeksAgo);
-    const twoWeeksAgoChange = sumTwoWeeksAgo > 0 ? `+${Math.min(100, sumTwoWeeksAgo * 10)}%` : '+0%';
+    const twoWeeksAgoChange = null;
 
     return NextResponse.json({
       success: true,

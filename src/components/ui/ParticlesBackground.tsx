@@ -24,7 +24,8 @@ export default function ParticlesBackground() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let animationFrameId: number;
+    let animationFrameId = 0;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let width = 0;
     let height = 0;
     let dpr = 1;
@@ -35,7 +36,6 @@ export default function ParticlesBackground() {
       active: false,
     };
 
-    const targetParticleCount = 165;
     const maxLineDistance = 160;
     const maxBubbleDistance = 400;
     const bubbleTargetSize = 12.15;
@@ -59,8 +59,9 @@ export default function ParticlesBackground() {
       ctx.scale(dpr, dpr);
 
       // Re-initialize or adjust particles when size changes
-      if (particles.length === 0) {
-        initParticles();
+      const particleCount = width < 768 ? 45 : 100;
+      if (particles.length !== particleCount) {
+        initParticles(particleCount);
       } else {
         particles.forEach((p) => {
           if (p.x > width) p.x = Math.random() * width;
@@ -69,9 +70,9 @@ export default function ParticlesBackground() {
       }
     };
 
-    const initParticles = () => {
+    const initParticles = (particleCount: number) => {
       particles = [];
-      for (let i = 0; i < targetParticleCount; i++) {
+      for (let i = 0; i < particleCount; i++) {
         const radius = 0.8 + Math.random() * 1.5;
         const angle = Math.random() * Math.PI * 2;
         const pSpeed = 0.4 + Math.random() * speed;
@@ -187,20 +188,26 @@ export default function ParticlesBackground() {
         ctx.fill();
       }
 
-      animationFrameId = requestAnimationFrame(draw);
+      if (!reducedMotion.matches) animationFrameId = requestAnimationFrame(draw);
     };
 
-    // Initialize and attach listeners
-    resize();
-    window.addEventListener('resize', resize);
+    const restart = () => {
+      cancelAnimationFrame(animationFrameId);
+      resize();
+      draw();
+    };
+
+    window.addEventListener('resize', restart);
+    reducedMotion.addEventListener('change', restart);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseleave', handleMouseLeave);
 
-    draw();
+    restart();
 
     return () => {
       cancelAnimationFrame(animationFrameId);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', restart);
+      reducedMotion.removeEventListener('change', restart);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseleave', handleMouseLeave);
     };

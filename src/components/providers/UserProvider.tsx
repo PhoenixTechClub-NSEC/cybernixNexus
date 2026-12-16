@@ -1,9 +1,8 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, ReactNode } from 'react';
 import { useSession, signOut } from 'next-auth/react';
 import { UserProfile, TierName } from '@/types';
-import CapybaraLoader from '@/components/ui/CapybaraLoader';
 
 const INITIAL_EMPTY_USER: UserProfile = {
   id: '',
@@ -33,6 +32,7 @@ const INITIAL_EMPTY_USER: UserProfile = {
 
 interface UserContextType {
   user: UserProfile;
+  profileStatus: ProfileStatus;
   updateUser: (updates: Partial<UserProfile>) => void;
   refreshUser: () => Promise<void>;
   logout: () => Promise<void>;
@@ -54,33 +54,29 @@ function getCodechefBadge(rating: number, stars?: string | null): string {
   return `${starDisplay} • ${div}`;
 }
 
+type ProfileStatus = 'loading' | 'ready' | 'incomplete' | 'error';
+
 const UserContext = createContext<UserContextType | undefined>(undefined);
 
 export function UserProvider({ children }: { children: ReactNode }) {
-  const { status } = useSession();
+  const { data: session, status } = useSession();
+  const userId = session?.user.id;
   const [user, setUser] = useState<UserProfile>(INITIAL_EMPTY_USER);
-  const [isHydrated, setIsHydrated] = useState(false);
-  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
-  const [lastRedirectCheckTime, setLastRedirectCheckTime] = useState(0);
-  const fetchInProgress = React.useRef(false);
+  const [profile, setProfile] = useState<{ userId: string; status: ProfileStatus }>();
   const abortControllerRef = React.useRef<AbortController | null>(null);
 
-  const fetchStudentProfile = async () => {
-    // Prevent concurrent duplicate fetches (e.g. React StrictMode double-invocation)
-    if (fetchInProgress.current) return;
-    fetchInProgress.current = true;
-
-    // Cancel any in-flight request from a previous render
+  const refreshUser = useCallback(async () => {
+    if (!userId) return;
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const { signal } = controller;
 
     try {
-      setIsLoadingProfile(true);
       const res = await fetch('/api/student', { cache: 'no-store', signal });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error('Unable to load your profile');
       const data = await res.json();
+      if (signal.aborted) return;
       if (data.student) {
         const s = data.student;
         const dbImage = s.user?.image || data.user?.image;
@@ -93,22 +89,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
         const level = Math.max(1, Math.min(100, Math.floor(totalScore / 500)));
         const tier = (totalScore > 30000 ? 'Phoenix' : totalScore > 10000 ? 'Flame' : totalScore > 2000 ? 'Ember' : 'Spark') as TierName;
 
-        // Fetch activity data in parallel after we have the student ID
-        let currentStreak = totalSolved > 0 ? 1 : 0;
-        let maxStreak = totalSolved > 0 ? 1 : 0;
-
-        try {
-          const actRes = await fetch(`/api/student/activity?studentId=${s.id}`, { signal });
-          if (actRes.ok) {
-            const actData = await actRes.json();
-            if (actData.success) {
-              currentStreak = actData.currentStreak ?? currentStreak;
-              maxStreak = actData.maxStreak ?? maxStreak;
-            }
-          }
-        } catch {
-          // Fallback gracefully
-        }
+        const { currentStreak = 0, maxStreak = 0 } = s.activity ?? {};
 
         const gradYear = s.graduationYear || 2026;
         const currentYear = new Date().getFullYear();
@@ -209,103 +190,46 @@ export function UserProvider({ children }: { children: ReactNode }) {
         };
 
         setUser(newUserProfile);
-        try {
-          localStorage.setItem('cybernix_user_cache', JSON.stringify(newUserProfile));
-        } catch (e) {}
-
-        // Only redirect if profile is incomplete AND not already on auth pages AND debounce 3 seconds between redirect attempts
-        const now = Date.now();
-        if (s.profileComplete === false && now - lastRedirectCheckTime > 3000 && window.location.pathname !== '/signup' && window.location.pathname !== '/login') {
-          setLastRedirectCheckTime(now);
-          window.location.href = '/signup';
-        }
-      } else if (data.user?.image || data.user?.name || data.user?.email) {
-        setUser((prev) => {
-          const updated = {
-            ...prev,
-            name: data.user.name || data.user.email?.split('@')[0] || 'NSEC Student',
-            email: data.user.email || '',
-            role: data.user.role || prev.role || 'STUDENT',
-            avatar: data.user.image || prev.avatar,
-          };
-          try {
-            localStorage.setItem('cybernix_user_cache', JSON.stringify(updated));
-          } catch (e) {}
-          
-          // User exists but no profile - redirect to signup with debounce
-          const now = Date.now();
-          if (now - lastRedirectCheckTime > 3000 && window.location.pathname !== '/signup' && window.location.pathname !== '/login') {
-            setLastRedirectCheckTime(now);
-            window.location.href = '/signup';
-          }
-          
-          return updated;
-        });
+        setProfile({ userId, status: s.profileComplete ? 'ready' : 'incomplete' });
       } else {
-        // Not authenticated and no profile - let login page handle routing
+        setUser(INITIAL_EMPTY_USER);
+        setProfile({ userId, status: 'incomplete' });
       }
-    } catch (err) {
-      if ((err as Error)?.name !== 'AbortError') {
-        console.error('Failed to fetch student profile', err);
+    } catch (error) {
+      if (!signal.aborted) {
+        console.error('Failed to fetch student profile', error);
+        setProfile({ userId, status: 'error' });
       }
-    } finally {
-      setIsLoadingProfile(false);
-      fetchInProgress.current = false;
     }
-  };
+  }, [userId]);
 
   useEffect(() => {
-    try {
-      const cached = localStorage.getItem('cybernix_user_cache');
-      if (cached) {
-        setUser(JSON.parse(cached));
-      }
-    } catch (e) {}
-
-    setIsHydrated(true);
-    if (status !== 'loading') {
-      fetchStudentProfile();
-    }
-
-    return () => {
-      // Cancel in-flight requests on unmount / status change
-      abortControllerRef.current?.abort();
-      fetchInProgress.current = false;
-    };
-  }, [status]);
+    if (userId) void refreshUser();
+    return () => abortControllerRef.current?.abort();
+  }, [userId, refreshUser]);
 
   const updateUser = (updates: Partial<UserProfile>) => {
     setUser((prev) => ({ ...prev, ...updates }));
   };
 
-  const refreshUser = async () => {
-    await fetchStudentProfile();
-  };
-
   const logout = async () => {
     try {
-      localStorage.clear();
-      sessionStorage.clear();
+      localStorage.removeItem('cybernix_user_cache');
     } catch {
-      // Ignore
+      // Storage may be unavailable in this browser.
     }
     setUser(INITIAL_EMPTY_USER);
+    setProfile(undefined);
     await signOut({ callbackUrl: '/login', redirect: true });
   };
 
-  const isAuthPage = typeof window !== 'undefined' && (window.location.pathname === '/signup' || window.location.pathname === '/login');
-
-  if (!isHydrated || status === 'loading' || (isLoadingProfile && user.id === '')) {
-    return <CapybaraLoader />;
-  }
-
-  // Strictly block rendering of the app (dashboard, etc.) if authenticated but profile is missing/incomplete.
-  if (status === 'authenticated' && user.id === '' && !isAuthPage) {
-    return <CapybaraLoader />;
-  }
+  const profileStatus = profile && profile.userId === userId
+    ? profile.status
+    : status === 'authenticated' && !userId ? 'error' : 'loading';
+  const currentUser = profile && profile.userId === userId ? user : INITIAL_EMPTY_USER;
 
   return (
-    <UserContext.Provider value={{ user, updateUser, refreshUser, logout }}>
+    <UserContext.Provider value={{ user: currentUser, profileStatus, updateUser, refreshUser, logout }}>
       {children}
     </UserContext.Provider>
   );

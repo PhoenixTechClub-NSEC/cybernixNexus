@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import prisma from '@/lib/prisma';
+import { getStudentActivity } from '@/lib/student-activity';
 import { syncStudentStats } from '@/services/platforms/sync';
 
 export const dynamic = 'force-dynamic';
@@ -208,9 +209,12 @@ export async function GET() {
       }, [])
       .slice(0, 8);
 
+    const { summaries } = await getStudentActivity([student.id]);
+
     return NextResponse.json({
       student: {
         ...student,
+        activity: summaries.get(student.id),
         badges,
         recentActivities,
       },

@@ -7,6 +7,7 @@ import { Flame, ExternalLink } from 'lucide-react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { FORMULA_INFO } from '@/lib/constants';
+import { getDashboardSummary } from '@/lib/api';
 
 gsap.registerPlugin(useGSAP);
 
@@ -16,16 +17,9 @@ export function Footer() {
   const [totalStudents, setTotalStudents] = React.useState<number>(0);
 
   React.useEffect(() => {
-    fetch('/api/dashboard')
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.success && data.summary?.totalRegisteredStudents) {
-          setTotalStudents(data.summary.totalRegisteredStudents);
-        } else if (data.success && data.summary?.totalStudents) {
-          setTotalStudents(data.summary.totalStudents);
-        }
-      })
-      .catch(() => { });
+    getDashboardSummary()
+      .then(({ totalRegisteredStudents }) => setTotalStudents(totalRegisteredStudents))
+      .catch(() => {});
   }, []);
 
   const { contextSafe } = useGSAP({ scope: footerRef });

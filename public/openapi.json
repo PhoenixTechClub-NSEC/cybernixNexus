@@ -313,11 +313,22 @@
     "/api/dashboard": {
       "get": {
         "summary": "Fetch Global Leaderboard & Dashboard Overview",
-        "description": "Retrieves top ranked students ordered by total score, current authenticated user profile, tier distributions, and department statistics.",
+        "description": "Returns public standings, department statistics, and the signed-in user’s own profile when available.",
         "tags": [
           "Dashboard & Rankings"
         ],
         "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "summary"
+              ]
+            },
+            "description": "Return department and college statistics only"
+          },
           {
             "name": "limit",
             "in": "query",
@@ -477,7 +488,7 @@
     "/api/editorials": {
       "get": {
         "summary": "List Peer Problem Tutorials & Solutions",
-        "description": "Fetches community tutorials filtered by platform, difficulty, tags, or search query with author profiles and upvote counts.",
+        "description": "Returns a page of editorial previews with author profiles and engagement counts.",
         "tags": [
           "Peer Editorials"
         ],
@@ -499,12 +510,22 @@
             "description": "Filter by difficulty (Easy, Medium, Hard)"
           },
           {
-            "name": "q",
+            "name": "search",
             "in": "query",
             "schema": {
               "type": "string"
             },
-            "description": "Search term for title or tags"
+            "description": "Search titles, summaries, authors, or tags"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "description": "Page number, with 12 editorials per page"
           }
         ],
         "responses": {
@@ -519,10 +540,18 @@
                       "type": "boolean",
                       "example": true
                     },
+                    "page": {
+                      "type": "integer",
+                      "example": 1
+                    },
+                    "hasMore": {
+                      "type": "boolean",
+                      "example": true
+                    },
                     "editorials": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Editorial"
+                        "$ref": "#/components/schemas/EditorialPreview"
                       }
                     }
                   }
@@ -596,9 +625,13 @@
                       "type": "integer",
                       "example": 30
                     },
-                    "totalAnnualSolves": {
+                    "periodSolves": {
                       "type": "integer",
                       "example": 420
+                    },
+                    "totalSolved": {
+                      "type": "integer",
+                      "example": 600
                     },
                     "gridData": {
                       "type": "array",
@@ -606,8 +639,7 @@
                         "type": "array",
                         "items": {
                           "type": "integer",
-                          "minimum": 0,
-                          "maximum": 4
+                          "minimum": 0
                         }
                       }
                     }
@@ -615,6 +647,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Sign in to view student activity"
+          },
+          "404": {
+            "description": "Student not found"
           }
         }
       }
@@ -1004,7 +1042,7 @@
           "students": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/StudentDetail"
+              "$ref": "#/components/schemas/LeaderboardStudent"
             }
           },
           "summary": {
@@ -1073,6 +1111,7 @@
           },
           "change": {
             "type": "string",
+            "nullable": true,
             "example": "+24%"
           },
           "leetcode": {
@@ -1094,74 +1133,30 @@
         }
       },
       "Editorial": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EditorialPreview"
           },
-          "title": {
-            "type": "string"
-          },
-          "problemUrl": {
-            "type": "string",
-            "format": "uri"
-          },
-          "platform": {
-            "type": "string"
-          },
-          "difficulty": {
-            "type": "string",
-            "enum": [
-              "Easy",
-              "Medium",
-              "Hard"
-            ]
-          },
-          "authorName": {
-            "type": "string"
-          },
-          "authorDept": {
-            "type": "string"
-          },
-          "authorLevel": {
-            "type": "integer"
-          },
-          "authorTier": {
-            "type": "string"
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string"
+          {
+            "type": "object",
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "codeSnippet": {
+                "type": "string",
+                "nullable": true
+              },
+              "codeLanguage": {
+                "type": "string",
+                "nullable": true
+              },
+              "isLikedByMe": {
+                "type": "boolean"
+              }
             }
-          },
-          "summary": {
-            "type": "string"
-          },
-          "content": {
-            "type": "string"
-          },
-          "codeSnippet": {
-            "type": "string",
-            "nullable": true
-          },
-          "codeLanguage": {
-            "type": "string",
-            "nullable": true
-          },
-          "likesCount": {
-            "type": "integer"
-          },
-          "commentsCount": {
-            "type": "integer"
-          },
-          "isLikedByMe": {
-            "type": "boolean"
-          },
-          "publishedAt": {
-            "type": "string"
           }
-        }
+        ]
       },
       "CreateEditorialRequest": {
         "type": "object",
@@ -1252,6 +1247,101 @@
           "description": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "LeaderboardStudent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string",
+            "nullable": true
+          },
+          "department": {
+            "type": "string"
+          },
+          "graduationYear": {
+            "type": "integer"
+          },
+          "rank": {
+            "type": "integer"
+          },
+          "currentStreak": {
+            "type": "integer"
+          },
+          "maxStreak": {
+            "type": "integer"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/StudentStats"
+          }
+        }
+      },
+      "EditorialPreview": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "authorId": {
+            "type": "string"
+          },
+          "authorAvatar": {
+            "type": "string"
+          },
+          "problemUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "difficulty": {
+            "type": "string",
+            "enum": [
+              "Easy",
+              "Medium",
+              "Hard"
+            ]
+          },
+          "authorName": {
+            "type": "string"
+          },
+          "authorDept": {
+            "type": "string"
+          },
+          "authorLevel": {
+            "type": "integer"
+          },
+          "authorTier": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "summary": {
+            "type": "string"
+          },
+          "likesCount": {
+            "type": "integer"
+          },
+          "commentsCount": {
+            "type": "integer"
+          },
+          "publishedAt": {
+            "type": "string"
           }
         }
       }
