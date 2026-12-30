@@ -3,6 +3,8 @@ import { getServerSession } from 'next-auth';
 import prisma from '@/lib/prisma';
 import { authOptions } from '@/lib/auth';
 import { fetchCodechefStats } from '@/services/platforms/codechef';
+import { recalculateRankings, recalculateStudentScore, withStudentScoreTransaction } from '@/lib/student-score';
+import { revalidateTag } from 'next/cache';
 
 /**
  * POST /api/student/[id]/sync-codechef
@@ -78,28 +80,34 @@ export async function POST(
     // Fetch fresh CodeChef stats
     const freshStats = await fetchCodechefStats(student.codechef);
 
-    // Update database
-    await prisma.studentStats.upsert({
-      where: { studentId: student.id },
-      create: {
-        studentId: student.id,
-        codechefRating: freshStats.rating,
-        codechefSolved: freshStats.solved,
-        codechefStars: freshStats.stars,
-        codechefGlobalRank: freshStats.globalRank,
-        codechefFailCount: 0, // Reset on manual sync
-        codechefLastError: null,
-      },
-      update: {
-        codechefRating: freshStats.rating,
-        codechefSolved: freshStats.solved,
-        codechefStars: freshStats.stars,
-        codechefGlobalRank: freshStats.globalRank,
-        codechefFailCount: 0,
-        codechefLastError: null,
-        updatedAt: new Date(),
-      },
+    // Update database and recalculate totalScore + rankings
+    const totalScore = await withStudentScoreTransaction(student.id, async (tx) => {
+      await tx.studentStats.upsert({
+        where: { studentId: student.id },
+        create: {
+          studentId: student.id,
+          codechefRating: freshStats.rating,
+          codechefSolved: freshStats.solved,
+          codechefStars: freshStats.stars,
+          codechefGlobalRank: freshStats.globalRank,
+          codechefFailCount: 0, // Reset on manual sync
+          codechefLastError: null,
+        },
+        update: {
+          codechefRating: freshStats.rating,
+          codechefSolved: freshStats.solved,
+          codechefStars: freshStats.stars,
+          codechefGlobalRank: freshStats.globalRank,
+          codechefFailCount: 0,
+          codechefLastError: null,
+          updatedAt: new Date(),
+        },
+      });
+      return recalculateStudentScore(tx, student.id);
     });
+
+    await recalculateRankings();
+    revalidateTag('dashboard', { expire: 0 });
 
     // Update student lastSyncedAt
     await prisma.student.update({
@@ -116,7 +124,7 @@ export async function POST(
     return NextResponse.json({
       success: true,
       message: 'CodeChef stats synced successfully',
-      stats: freshStats,
+      stats: { ...freshStats, totalScore },
       duration,
       username: student.codechef,
     });

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import prisma from '@/lib/prisma';
-import { EDITORIAL_POINTS, recalculateStudentScore, withStudentScoreTransaction } from '@/lib/student-score';
+import { EDITORIAL_POINTS, recalculateRankings, recalculateStudentScore, withStudentScoreTransaction } from '@/lib/student-score';
 import { revalidateTag } from 'next/cache';
 
 export const dynamic = 'force-dynamic';
@@ -198,6 +198,7 @@ export async function POST(req: Request) {
       const totalScore = await recalculateStudentScore(tx, student.id);
       return { ...editorial, author: { ...editorial.author, stats: { totalScore } } };
     });
+    await recalculateRankings();
     revalidateTag('dashboard', { expire: 0 });
 
     return NextResponse.json({

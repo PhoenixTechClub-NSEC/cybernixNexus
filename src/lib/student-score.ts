@@ -30,6 +30,11 @@ export async function recalculateStudentScore(tx: Prisma.TransactionClient, stud
   return totalScore;
 }
 
+function nonNegative(value?: number | null): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+// we are calculating total score using this formula here TOTAL SCORE
 export function calculateTotalScore(stats: {
   leetcodeSolved: number;
   leetcodeEasySolved?: number;
@@ -42,25 +47,105 @@ export function calculateTotalScore(stats: {
   codechefSolved?: number;
   streakDays?: number;
 }): number {
-  const easy = stats.leetcodeEasySolved ?? Math.round(Math.max(0, stats.leetcodeSolved) * 0.4);
-  const medium = stats.leetcodeMediumSolved ?? Math.round(Math.max(0, stats.leetcodeSolved) * 0.5);
-  const hard = stats.leetcodeHardSolved ?? Math.round(Math.max(0, stats.leetcodeSolved) * 0.1);
+  const lcTotal = nonNegative(stats.leetcodeSolved);
+  const rawEasy = nonNegative(stats.leetcodeEasySolved);
+  const rawMedium = nonNegative(stats.leetcodeMediumSolved);
+  const rawHard = nonNegative(stats.leetcodeHardSolved);
+  const hasLcBreakdown = rawEasy > 0 || rawMedium > 0 || rawHard > 0;
+
+  // Prisma defaults easy/medium/hard to 0, so fall back to the 40/50/10 split when only total is known.
+  const easy = hasLcBreakdown ? rawEasy : Math.round(lcTotal * 0.4);
+  const medium = hasLcBreakdown ? rawMedium : Math.round(lcTotal * 0.5);
+  const hard = hasLcBreakdown ? rawHard : Math.round(lcTotal * 0.1);
 
   // LeetCode: (Easy * 10 + Medium * 30 + Hard * 75) * 1.5 Weight
   const lcRawPoints = easy * 10 + medium * 30 + hard * 75;
   const lcPoints = lcRawPoints * 1.5;
 
   // Codeforces: Solved * 35 (reflecting higher difficulty) * 1.75 Weight
-  const cfSolvedPoints = Math.max(0, stats.codeforcesSolved) * 35 * 1.75;
+  const cfSolvedPoints = nonNegative(stats.codeforcesSolved) * 35 * 1.75;
 
   // CodeChef: Solved * 20 * 1.25 Weight + Rating bonus
-  const ccSolvedPoints = Math.max(0, stats.codechefSolved ?? 0) * 20 * 1.25;
-  const ccRatingPoints = stats.codechefRating ? Math.max(0, stats.codechefRating - 500) * 0.5 * 1.25 : 0;
+  const ccSolvedPoints = nonNegative(stats.codechefSolved) * 20 * 1.25;
+  const ccRating = nonNegative(stats.codechefRating);
+  const ccRatingPoints = ccRating > 0 ? Math.max(0, ccRating - 500) * 0.5 * 1.25 : 0;
   const ccPoints = ccSolvedPoints + ccRatingPoints;
 
   // Streak Multiplier bonus: +0.01x per active streak day up to 1.60x (60 days)
-  const streak = Math.max(0, stats.streakDays ?? 0);
+  const streak = nonNegative(stats.streakDays);
   const streakMultiplier = Math.min(1.6, 1.0 + streak * 0.01);
 
   return Math.round((lcPoints + cfSolvedPoints + ccPoints) * streakMultiplier);
+}
+
+/**
+ * Assign standard competition ranks (tied totalScore shares the same rank)
+ * for both overall college ranking and per-department ranking.
+ */
+export async function recalculateRankings(): Promise<void> {
+  const allStats = await prisma.studentStats.findMany({
+    orderBy: {
+      totalScore: 'desc',
+    },
+    include: {
+      student: {
+        select: { department: true },
+      },
+    },
+  });
+
+  if (allStats.length === 0) return;
+
+  const assignCompetitionRanks = (items: typeof allStats): Map<string, number> => {
+    const sorted = [...items].sort((a, b) => b.totalScore - a.totalScore);
+    const rankMap = new Map<string, number>();
+    let currentRank = 1;
+    sorted.forEach((stat, index) => {
+      if (index > 0 && stat.totalScore < sorted[index - 1].totalScore) {
+        currentRank = index + 1;
+      }
+      rankMap.set(stat.id, currentRank);
+    });
+    return rankMap;
+  };
+
+  const overallRankMap = assignCompetitionRanks(allStats);
+
+  const deptGroups = new Map<string, typeof allStats>();
+  allStats.forEach((stat) => {
+    const dept = stat.student?.department || 'DEFAULT';
+    if (!deptGroups.has(dept)) {
+      deptGroups.set(dept, []);
+    }
+    deptGroups.get(dept)!.push(stat);
+  });
+
+  const deptRankMap = new Map<string, number>();
+  deptGroups.forEach((deptStats) => {
+    const groupRanks = assignCompetitionRanks(deptStats);
+    groupRanks.forEach((rank, id) => deptRankMap.set(id, rank));
+  });
+
+  const updatesToApply = allStats.filter((stat) => {
+    const newRank = overallRankMap.get(stat.id) || 1;
+    const newDeptRank = deptRankMap.get(stat.id) || 1;
+    return stat.ranking !== newRank || stat.departmentRanking !== newDeptRank;
+  });
+
+  // Batch updates in chunks of 5 to protect Supabase Postgres connection pool
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < updatesToApply.length; i += BATCH_SIZE) {
+    const batch = updatesToApply.slice(i, i + BATCH_SIZE);
+    await Promise.all(
+      batch.map((stat) =>
+        prisma.studentStats.update({
+          where: { id: stat.id },
+          data: {
+            ranking: overallRankMap.get(stat.id) || 1,
+            departmentRanking: deptRankMap.get(stat.id) || 1,
+          },
+        })
+      )
+    );
+  }
 }

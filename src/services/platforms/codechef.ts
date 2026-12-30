@@ -17,33 +17,38 @@ interface CodechefParsingResult {
 
 /**
  * Parse CodeChef HTML response to extract stats
- * Uses multiple parsing strategies to be resilient to DOM structure changes
+ * Uses targeted selectors to avoid false positives from scripts or unrelated widgets
  */
 function parseCodechefHtml(html: string): CodechefParsingResult {
   const $ = cheerio.load(html);
-  
+
   let rating: number | null = null;
   let stars: string | null = null;
   let globalRank: string | null = null;
   let solved: number | null = null;
 
-  // Parse rating - try multiple selectors for resilience
+  // Detect whether this is actually a CodeChef user profile page
+  const hasProfileMarkers =
+    $('.user-details').length > 0 ||
+    $('.problems-solved').length > 0 ||
+    $('.rating-header').length > 0;
+
+  // Parse rating - use targeted profile rating selectors
   const ratingSelectors = [
+    '.rating-header .rating-number',
     '.rating-number',
     '[data-testid="rating-number"]',
     '.cc_hth_rating',
-    'span[class*="rating"]',
-    '.rating',
   ];
 
   for (const selector of ratingSelectors) {
     const elems = $(selector);
     for (let i = 0; i < elems.length; i++) {
       const ratingText = $(elems[i]).text().trim();
-      const match = ratingText.match(/^(\d{3,4})/);
+      const match = ratingText.match(/^(\d{3,4})\b/);
       if (match && match[1]) {
         const parsed = parseInt(match[1], 10);
-        if (!isNaN(parsed) && parsed >= 200) {
+        if (!isNaN(parsed) && parsed >= 200 && parsed <= 5000) {
           rating = parsed;
           break;
         }
@@ -52,63 +57,87 @@ function parseCodechefHtml(html: string): CodechefParsingResult {
     if (rating !== null) break;
   }
 
-  // If rating still not found, try extracting from page content
-  if (!rating) {
-    const ratingMatch = html.match(/\brating["']?\s*:\s*["']?(\d{3,4})\b/i);
-    if (ratingMatch && ratingMatch[1]) {
-      const parsed = parseInt(ratingMatch[1], 10);
-      if (parsed >= 300 && parsed <= 9999) {
-        rating = parsed;
-      }
-    }
-  }
-
-  // Parse stars
-  const starSelectors = ['.rating-star', '[data-testid="rating-star"]', 'span[class*="star"]'];
+  // Parse stars (only from rating star elements containing actual star glyphs)
+  const starSelectors = [
+    '.rating-header .rating-star',
+    '.rating-star',
+    '[data-testid="rating-star"]',
+  ];
   for (const selector of starSelectors) {
     const starText = $(selector).first().text().trim();
-    if (starText) {
+    if (starText && /★/.test(starText)) {
       stars = starText;
       break;
     }
   }
 
-  // Parse global rank
+  // Parse global rank (first entry in .rating-ranks; "Inactive" yields null)
   const rankSelectors = [
+    '.rating-ranks li:first-child strong',
     '.rating-ranks strong',
     '[data-testid="global-rank"]',
-    'span[class*="rank"]',
   ];
   for (const selector of rankSelectors) {
-    const rankText = $(selector).first().text().trim();
-    if (rankText && /^\d+/.test(rankText)) {
+    const rankText = $(selector).first().text().trim().replace(/,/g, '');
+    if (rankText && /^\d+$/.test(rankText)) {
       globalRank = rankText;
       break;
     }
   }
 
-  // A displayed zero is a valid count for a new profile.
-  const solvedLabel = $('h2, h3, h4, h5, h6, span')
+  // A displayed zero or empty "Total Problems Solved:" is valid for a new/unrated profile.
+  const headings = $('h2, h3, h4, h5, h6, span')
     .toArray()
-    .map((element) => $(element).text().trim())
-    .find((label) => /^(?:Fully Solved|Total Problems Solved)\s*[:(]?\s*\d/i.test(label));
-  const solvedMatch = solvedLabel?.match(/\d+/) ?? html.match(/Fully Solved\s*\((\d+)\)/i);
+    .map((element) => $(element).text().trim());
+
+  const solvedLabel = headings.find((label) =>
+    /^(?:Fully Solved|Total Problems Solved)\s*[:(]?\s*[\d,]+/i.test(label)
+  );
+  const solvedMatch =
+    solvedLabel?.replace(/,/g, '').match(/\d+/) ??
+    html.match(/Fully Solved\s*\(([\d,]+)\)/i);
+
   if (solvedMatch) {
-    solved = Number(solvedMatch[1] ?? solvedMatch[0]);
+    const rawCount = (solvedMatch[1] ?? solvedMatch[0]).replace(/,/g, '');
+    const parsedSolved = Number(rawCount);
+    if (Number.isFinite(parsedSolved) && parsedSolved >= 0) {
+      solved = parsedSolved;
+    }
+  } else if (
+    hasProfileMarkers &&
+    headings.some((label) => /^(?:Fully Solved|Total Problems Solved)\s*:?\s*$/i.test(label))
+  ) {
+    solved = 0;
   }
 
-  return { rating, stars, globalRank, solved: solved ?? 0, isValid: rating !== null || solved !== null };
+  return {
+    rating,
+    stars,
+    globalRank,
+    solved: solved ?? 0,
+    isValid: hasProfileMarkers || rating !== null || solved !== null,
+  };
 }
 
 /**
  * Fetch CodeChef stats and report failures so callers can preserve saved stats.
  */
 export async function fetchCodechefStats(username: string): Promise<CodechefFetchResult> {
-  if (!username.trim()) {
+  const trimmed = username.trim();
+  if (!trimmed) {
     return { rating: null, stars: null, globalRank: null, solved: 0 };
   }
 
-  const cleanUsername = username.trim().toLowerCase();
+  const cleanUsername = trimmed
+    .replace(/^https?:\/\/(?:www\.)?codechef\.com\/users\//i, '')
+    .replace(/^@/, '')
+    .split(/[/?#]/)[0]
+    .toLowerCase();
+
+  if (!cleanUsername) {
+    return { rating: null, stars: null, globalRank: null, solved: 0 };
+  }
+
   const url = `https://www.codechef.com/users/${encodeURIComponent(cleanUsername)}`;
   const signal = AbortSignal.timeout(CODECHEF_TIMEOUT);
 
@@ -126,7 +155,11 @@ export async function fetchCodechefStats(username: string): Promise<CodechefFetc
         next: { revalidate: 3600 },
       });
 
-      notFound = response.status === 404;
+      // CodeChef redirects nonexistent user URLs to the homepage with HTTP 200.
+      const redirectedAway =
+        Boolean(response.url) && !response.url.toLowerCase().includes('/users/');
+
+      notFound = response.status === 404 || redirectedAway;
       if (notFound) {
         throw new Error(`CodeChef user "${cleanUsername}" was not found`);
       }
