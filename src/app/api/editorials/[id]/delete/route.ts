@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import prisma from '@/lib/prisma';
-import { recalculateStudentScore, withStudentScoreTransaction } from '@/lib/student-score';
+import { recalculateRankings, recalculateStudentScore, withStudentScoreTransaction } from '@/lib/student-score';
 import { revalidateTag } from 'next/cache';
 
 export async function DELETE(
@@ -41,6 +41,7 @@ export async function DELETE(
       await tx.editorial.delete({ where: { id, author: { userId: session.user.id } } });
       await recalculateStudentScore(tx, editorial.authorId);
     });
+    await recalculateRankings();
     revalidateTag('dashboard', { expire: 0 });
 
     return NextResponse.json({

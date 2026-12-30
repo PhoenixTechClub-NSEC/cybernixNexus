@@ -1,75 +1,11 @@
 import prisma from '@/lib/prisma';
-import { calculateTotalScore, countEditorialPoints, withStudentScoreTransaction } from '@/lib/student-score';
+import { calculateTotalScore, countEditorialPoints, recalculateRankings, withStudentScoreTransaction } from '@/lib/student-score';
 import { fetchLeetCodeStats } from './leetcode';
 import { fetchCodeforcesStats } from './codeforces';
 import { fetchCodechefStats } from './codechef';
 import { PlatformStatsResult, LeetCodeFetchResult, CodeforcesFetchResult } from './types';
 
-export { calculateTotalScore } from '@/lib/student-score';
-
-export async function recalculateRankings(): Promise<void> {
-  const allStats = await prisma.studentStats.findMany({
-    orderBy: {
-      totalScore: 'desc',
-    },
-    include: {
-      student: {
-        select: { department: true },
-      },
-    },
-  });
-
-  if (allStats.length === 0) return;
-
-  // Sort overall by totalScore desc
-  const sortedOverall = [...allStats].sort((a, b) => b.totalScore - a.totalScore);
-  const overallRankMap = new Map<string, number>();
-  sortedOverall.forEach((stat, index) => {
-    overallRankMap.set(stat.id, index + 1);
-  });
-
-  // Group by department for departmentRanking
-  const deptGroups = new Map<string, typeof allStats>();
-  allStats.forEach((stat) => {
-    const dept = stat.student?.department || 'DEFAULT';
-    if (!deptGroups.has(dept)) {
-      deptGroups.set(dept, []);
-    }
-    deptGroups.get(dept)!.push(stat);
-  });
-
-  const deptRankMap = new Map<string, number>();
-  deptGroups.forEach((deptStats) => {
-    const sortedDept = [...deptStats].sort((a, b) => b.totalScore - a.totalScore);
-    sortedDept.forEach((stat, index) => {
-      deptRankMap.set(stat.id, index + 1);
-    });
-  });
-
-  // Filter for only records that have changed rankings to avoid wasteful writes
-  const updatesToApply = allStats.filter((stat) => {
-    const newRank = overallRankMap.get(stat.id) || 1;
-    const newDeptRank = deptRankMap.get(stat.id) || 1;
-    return stat.ranking !== newRank || stat.departmentRanking !== newDeptRank;
-  });
-
-  // Batch updates in chunks of 5 to protect Supabase Postgres connection pool
-  const BATCH_SIZE = 5;
-  for (let i = 0; i < updatesToApply.length; i += BATCH_SIZE) {
-    const batch = updatesToApply.slice(i, i + BATCH_SIZE);
-    await Promise.all(
-      batch.map((stat) =>
-        prisma.studentStats.update({
-          where: { id: stat.id },
-          data: {
-            ranking: overallRankMap.get(stat.id) || 1,
-            departmentRanking: deptRankMap.get(stat.id) || 1,
-          },
-        })
-      )
-    );
-  }
-}
+export { calculateTotalScore, recalculateRankings } from '@/lib/student-score';
 
 export async function syncStudentStats(studentId: string): Promise<PlatformStatsResult> {
   const student = await prisma.student.findUnique({
